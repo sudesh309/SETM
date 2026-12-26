@@ -259,3 +259,121 @@ def test_cardinality_still_enforced_at_scale(empty_store):
     with pytest.raises(ValidationError, match="one_to_many"):
         empty_store.add_edge("RESPONSIBLE_FOR", "p2", "a150")
     assert empty_store.edge_count == 200
+
+
+# -- gaps, coverage and routes ----------------------------------------------- #
+
+
+def test_essential_gaps_match_the_kpis(demo_store):
+    from setm.kpi.metrics import compute_kpis
+
+    kpis = {k["id"]: k for k in compute_kpis(demo_store)["kpis"]}
+    missing = {r["relation_role"]: r["missing"] for r in query.essential_gaps(demo_store)["rules"]}
+    assert missing["supports_objective"] == len(kpis["objective_coverage"]["detail"]["uncovered"])
+    assert missing["verifies"] == len(kpis["verification_coverage"]["detail"]["unverified"])
+    assert missing["responsible"] == len(kpis["activity_ownership"]["detail"]["unassigned"])
+    assert missing["delivers_at"] == len(kpis["milestone_anchoring"]["detail"]["unanchored"])
+
+
+def test_essential_gaps_flag_only_what_matters(demo_store):
+    """Every deliverable of the example lacks some link; none of those is essential."""
+    flagged = {demo_store.node(i).type for i in query.essential_gaps(demo_store)["gaps"]}
+    assert flagged <= {"Objective", "Requirement", "Risk", "Activity"}
+
+
+def test_a_gap_closes_when_the_link_is_made(empty_store):
+    empty_store.add_node("Requirement", {"name": "Mass limit"}, node_id="r")
+    add_activity(empty_store, node_id="a")
+    assert query.essential_gaps(empty_store)["gaps"]["r"] == ["VERIFIES"]
+    empty_store.add_edge("VERIFIES", "a", "r")
+    assert "r" not in query.essential_gaps(empty_store)["gaps"]
+
+
+def test_coverage_opens_on_requirements_by_activities(demo_store):
+    grid = query.coverage(demo_store)
+    assert (grid["row_type"], grid["column_type"]) == ("Requirement", "Activity")
+    for cell in grid["cells"]:
+        assert all(demo_store.edge(link["id"]) for link in cell["links"])
+    assert sum(r["links"] for r in grid["rows"]) == sum(c["links"] for c in grid["columns"]) == len(grid["cells"])
+    assert grid["covered_rows"] == sum(1 for r in grid["rows"] if r["links"])
+
+
+def test_coverage_agrees_with_the_verification_kpi(demo_store):
+    """Activities and deliverables both verify; together they are what the KPI counts."""
+    from setm.kpi.metrics import compute_kpis
+
+    covered = set()
+    for column in ("Activity", "Deliverable"):
+        covered |= {c["row"] for c in query.coverage(demo_store, "Requirement", column, relations=["VERIFIES"])["cells"]}
+    detail = next(k for k in compute_kpis(demo_store)["kpis"] if k["id"] == "verification_coverage")["detail"]
+    assert len(covered) == detail["total"] - len(detail["unverified"])
+
+
+def test_coverage_reads_the_same_from_either_side(demo_store):
+    one = {(c["row"], c["column"]) for c in query.coverage(demo_store, "Requirement", "Activity")["cells"]}
+    other = {(c["column"], c["row"]) for c in query.coverage(demo_store, "Activity", "Requirement")["cells"]}
+    assert one == other and one
+
+
+def test_coverage_refuses_types_nothing_connects(demo_store):
+    with pytest.raises(ValidationError, match="No relation connects"):
+        query.coverage(demo_store, "Requirement", "Person")
+    with pytest.raises(ValidationError, match="Unknown element type"):
+        query.coverage(demo_store, "Requirement", "Nope")
+    with pytest.raises(ValidationError, match="does not connect"):
+        query.coverage(demo_store, "Requirement", "Activity", relations=["CONTAINS"])
+
+
+def test_routes_are_found_against_the_arrows_and_say_so(empty_store):
+    empty_store.add_node("Requirement", {"name": "Mass limit"}, node_id="r")
+    empty_store.add_node("Milestone", {"name": "PDR"}, node_id="m")
+    add_activity(empty_store, node_id="a")
+    empty_store.add_edge("VERIFIES", "a", "r")
+    empty_store.add_edge("DELIVERS_AT", "a", "m")
+    assert query.paths(empty_store, "r", "m") == []
+    (route,) = query.paths(empty_store, "r", "m", directed=False)
+    assert [n["id"] for n in route["nodes"]] == ["r", "a", "m"]
+    verifies = empty_store.ontology.edge_types["VERIFIES"]
+    assert route["edges"][0]["wording"] == (verifies.inverse_label or f"← {verifies.label}")
+    assert route["edges"][1]["wording"] == empty_store.ontology.edge_types["DELIVERS_AT"].label
+
+
+def brute_force_routes(store, source, target, depth):
+    routes, stack = set(), [(source, (), {source})]
+    while stack:
+        current, trail, visited = stack.pop()
+        for edge in store.incident_edges(current):
+            other = edge.target if edge.source == current else edge.source
+            if other in visited:
+                continue
+            if other == target:
+                routes.add((*trail, edge.id))
+            elif len(trail) + 1 < depth:
+                stack.append((other, (*trail, edge.id), visited | {other}))
+    return routes
+
+
+def test_pruning_loses_no_route(demo_store):
+    ids = {t: next(n.id for n in demo_store.nodes() if n.type == t) for t in ("Requirement", "Milestone", "Person")}
+    for source, target in (("Requirement", "Milestone"), ("Person", "Requirement")):
+        result = query.search_paths(
+            demo_store, ids[source], ids[target], max_depth=4, max_paths=10_000, directed=False
+        )
+        found = [tuple(e["id"] for e in p["edges"]) for p in result["paths"]]
+        assert set(found) == brute_force_routes(demo_store, ids[source], ids[target], 4)
+        assert len(found) == len(set(found)) and not result["truncated"]
+        assert [len(r) for r in found] == sorted(len(r) for r in found)
+
+
+def test_a_dense_graph_cannot_hold_the_search(empty_store, monkeypatch):
+    """Every activity depends on every other: far more routes than can be listed."""
+    monkeypatch.setattr(query, "MAX_PATH_STEPS", 2_000)
+    for i in range(16):
+        add_activity(empty_store, name=f"A{i}", node_id=f"a{i}")
+    for i in range(16):
+        for j in range(i + 1, 16):
+            empty_store.add_edge("DEPENDS_ON", f"a{i}", f"a{j}")
+    result = query.search_paths(empty_store, "a0", "a15", directed=False, max_paths=10**9, max_depth=8)
+    assert result["truncated"] and result["paths"][0]["length"] == 1
+    few = query.search_paths(empty_store, "a0", "a15", directed=False, max_paths=3)
+    assert few["truncated"] and len(few["paths"]) == 3

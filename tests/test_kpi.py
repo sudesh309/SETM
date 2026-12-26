@@ -275,3 +275,17 @@ def test_cpu_times_uses_the_portable_os_times_call():
     user, system = Telemetry._cpu_times()
     assert user >= 0.0
     assert system >= 0.0
+
+
+def test_an_empty_project_is_not_scored(empty_store):
+    report = compute_kpis(empty_store)
+    assert report["health_score"] == {"value": None, "band": "unknown", "contributing_kpis": 0}
+    measured = {k["id"] for k in report["kpis"] if k["available"]}
+    assert not measured & {"objective_coverage", "verification_coverage"}
+
+
+def test_work_without_any_objective_still_scores_zero(empty_store):
+    empty_store.add_node("Activity", {"name": "Busy work"})
+    kpis = {k["id"]: k for k in compute_kpis(empty_store)["kpis"]}
+    assert (kpis["objective_coverage"]["available"], kpis["objective_coverage"]["value"]) == (True, 0.0)
+    assert kpis["verification_coverage"]["available"] is False

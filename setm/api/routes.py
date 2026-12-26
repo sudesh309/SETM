@@ -344,9 +344,11 @@ def get_project(workspace: Workspace, request: Request) -> Response:
 
 @router.route("PATCH", "/api/project")
 def patch_project(workspace: Workspace, request: Request) -> Response:
-    project = workspace.store.update_project(request.json_body())
-    workspace.autosave("update project header", request.actor or workspace.settings.actor)
-    return Response(body=project.to_dict())
+    actor = request.actor or workspace.settings.actor
+    with workspace.store.change() as change:
+        project = workspace.store.update_project(request.json_body(), actor=actor)
+    workspace.autosave("update project header", actor)
+    return Response(body={**project.to_dict(), "change": change.id})
 
 
 # --------------------------------------------------------------------------- #
@@ -609,16 +611,18 @@ def create_node(workspace: Workspace, request: Request) -> Response:
     body = request.json_body()
     if "type" not in body:
         raise ValidationError("A node needs a 'type'")
-    node = workspace.store.add_node(
-        str(body["type"]),
-        body.get("properties") or {},
-        node_id=body.get("id"),
-        actor=request.actor or workspace.settings.actor,
-        source=body.get("source", "ui"),
-    )
-    workspace.autosave(f"add {node.type} {node.label}", request.actor or workspace.settings.actor)
+    actor = request.actor or workspace.settings.actor
+    with workspace.store.change() as change:
+        node = workspace.store.add_node(
+            str(body["type"]),
+            body.get("properties") or {},
+            node_id=body.get("id"),
+            actor=actor,
+            source=body.get("source", "ui"),
+        )
+    workspace.autosave(f"add {node.type} {node.label}", actor)
     telemetry.increment("graph.nodes_created", type=node.type)
-    return Response(status=201, body=node.to_dict())
+    return Response(status=201, body={**node.to_dict(), "change": change.id})
 
 
 @router.route("GET", "/api/nodes/{node_id}")
@@ -639,25 +643,34 @@ def get_node(workspace: Workspace, request: Request) -> Response:
 def patch_node(workspace: Workspace, request: Request) -> Response:
     body = request.json_body()
     node_id = request.params["node_id"]
-    if "type" in body and body["type"] != workspace.store.node(node_id).type:
-        workspace.store.retype_node(node_id, str(body["type"]), actor=request.actor or workspace.settings.actor)
-    node = workspace.store.update_node(
-        node_id,
-        body.get("properties") or {},
-        actor=request.actor or workspace.settings.actor,
-        expected_revision=body.get("expected_revision"),
-        replace=bool(body.get("replace")),
-    )
-    workspace.autosave(f"update {node.type} {node.label}", request.actor or workspace.settings.actor)
-    return Response(body=node.to_dict())
+    actor = request.actor or workspace.settings.actor
+    store = workspace.store
+    # A new type and new values are one edit: both happen or neither, and one
+    # undo takes both back.
+    with store.change() as change:
+        if "type" in body and body["type"] != store.node(node_id).type:
+            store.retype_node(node_id, str(body["type"]), actor=actor)
+        node = store.update_node(
+            node_id,
+            body.get("properties") or {},
+            actor=actor,
+            expected_revision=body.get("expected_revision"),
+            replace=bool(body.get("replace")),
+        )
+    workspace.autosave(f"update {node.type} {node.label}", actor)
+    return Response(body={**node.to_dict(), "change": change.id})
 
 
 @router.route("DELETE", "/api/nodes/{node_id}")
 def delete_node(workspace: Workspace, request: Request) -> Response:
-    result = workspace.store.delete_node(request.params["node_id"], cascade=request.get_bool("cascade", True))
-    workspace.autosave(f"delete {request.params['node_id']}", request.actor or workspace.settings.actor)
+    actor = request.actor or workspace.settings.actor
+    with workspace.store.change() as change:
+        result = workspace.store.delete_node(
+            request.params["node_id"], cascade=request.get_bool("cascade", True), actor=actor
+        )
+    workspace.autosave(f"delete {request.params['node_id']}", actor)
     telemetry.increment("graph.nodes_deleted")
-    return Response(body=result)
+    return Response(body={**result, "change": change.id})
 
 
 @router.route("GET", "/api/nodes/{node_id}/trace")
@@ -766,18 +779,20 @@ def create_edge(workspace: Workspace, request: Request) -> Response:
     missing = [k for k in ("type", "source", "target") if not body.get(k)]
     if missing:
         raise ValidationError(f"A relation needs {', '.join(missing)}")
-    edge = workspace.store.add_edge(
-        str(body["type"]),
-        str(body["source"]),
-        str(body["target"]),
-        body.get("properties") or {},
-        edge_id=body.get("id"),
-        actor=request.actor or workspace.settings.actor,
-        source_system=body.get("source_system", "ui"),
-    )
-    workspace.autosave(f"link {edge.source} -{edge.type}-> {edge.target}", request.actor or workspace.settings.actor)
+    actor = request.actor or workspace.settings.actor
+    with workspace.store.change() as change:
+        edge = workspace.store.add_edge(
+            str(body["type"]),
+            str(body["source"]),
+            str(body["target"]),
+            body.get("properties") or {},
+            edge_id=body.get("id"),
+            actor=actor,
+            source_system=body.get("source_system", "ui"),
+        )
+    workspace.autosave(f"link {edge.source} -{edge.type}-> {edge.target}", actor)
     telemetry.increment("graph.edges_created", type=edge.type)
-    return Response(status=201, body=edge.to_dict())
+    return Response(status=201, body={**edge.to_dict(), "change": change.id})
 
 
 @router.route("GET", "/api/edges/{edge_id}")
@@ -788,22 +803,57 @@ def get_edge(workspace: Workspace, request: Request) -> Response:
 @router.route("PATCH", "/api/edges/{edge_id}")
 def patch_edge(workspace: Workspace, request: Request) -> Response:
     body = request.json_body()
-    edge = workspace.store.update_edge(
-        request.params["edge_id"],
-        body.get("properties") or {},
-        actor=request.actor or workspace.settings.actor,
-        expected_revision=body.get("expected_revision"),
-    )
-    workspace.autosave(f"update relation {edge.id}", request.actor or workspace.settings.actor)
-    return Response(body=edge.to_dict())
+    actor = request.actor or workspace.settings.actor
+    with workspace.store.change() as change:
+        edge = workspace.store.update_edge(
+            request.params["edge_id"],
+            body.get("properties") or {},
+            type_name=body.get("type"),
+            source=body.get("source"),
+            target=body.get("target"),
+            actor=actor,
+            expected_revision=body.get("expected_revision"),
+        )
+    workspace.autosave(f"update relation {edge.id}", actor)
+    return Response(body={**edge.to_dict(), "change": change.id})
 
 
 @router.route("DELETE", "/api/edges/{edge_id}")
 def delete_edge(workspace: Workspace, request: Request) -> Response:
-    result = workspace.store.delete_edge(request.params["edge_id"])
-    workspace.autosave(f"delete relation {request.params['edge_id']}", request.actor or workspace.settings.actor)
+    actor = request.actor or workspace.settings.actor
+    with workspace.store.change() as change:
+        result = workspace.store.delete_edge(request.params["edge_id"], actor=actor)
+    workspace.autosave(f"delete relation {request.params['edge_id']}", actor)
     telemetry.increment("graph.edges_deleted")
-    return Response(body=result)
+    return Response(body={**result, "change": change.id})
+
+
+# --------------------------------------------------------------------------- #
+# Undo and redo
+# --------------------------------------------------------------------------- #
+
+
+def _step_history(workspace: Workspace, request: Request, direction: str) -> Response:
+    actor = request.actor or workspace.settings.actor
+    change_id = request.json_body().get("change")
+    if change_id is not None and (isinstance(change_id, bool) or not isinstance(change_id, int)):
+        raise ValidationError("'change' must be the number of a change")
+    store = workspace.store
+    change = getattr(store, direction)(change_id, actor=actor)
+    workspace.autosave(f"{direction}: {change.label}", actor)
+    telemetry.increment(f"graph.{direction}")
+    return Response(body={"change": change.describe(), "history": store.history(), "revision": store.revision})
+
+
+@router.route("POST", "/api/undo")
+def undo(workspace: Workspace, request: Request) -> Response:
+    """Take back the latest change. With ``change``, only if it still is that one."""
+    return _step_history(workspace, request, "undo")
+
+
+@router.route("POST", "/api/redo")
+def redo(workspace: Workspace, request: Request) -> Response:
+    return _step_history(workspace, request, "redo")
 
 
 # --------------------------------------------------------------------------- #
@@ -817,14 +867,35 @@ def find_paths(workspace: Workspace, request: Request) -> Response:
     if not source or not target:
         raise ValidationError("Provide both 'source' and 'target'")
     with telemetry.track("graph.paths"):
-        found = query.paths(
+        found = query.search_paths(
             workspace.store,
             source,
             target,
             max_depth=request.get_int("max_depth", 6),
             directed=request.get_bool("directed", True),
         )
-    return Response(body={"count": len(found), "paths": found})
+    return Response(body={"count": len(found["paths"]), **found})
+
+
+@router.route("GET", "/api/coverage")
+def coverage(workspace: Workspace, request: Request) -> Response:
+    """A grid of two element types: which are directly linked to which."""
+    with telemetry.track("graph.coverage"):
+        return Response(
+            body=query.coverage(
+                workspace.store,
+                request.get("rows"),
+                request.get("columns"),
+                relations=request.get_list("relation") or None,
+            )
+        )
+
+
+@router.route("GET", "/api/gaps")
+def gaps(workspace: Workspace, request: Request) -> Response:
+    """Elements missing a link the KPIs measure, for the lists to flag."""
+    with telemetry.track("graph.gaps"):
+        return Response(body=query.essential_gaps(workspace.store))
 
 
 @router.route("GET", "/api/views/board")
@@ -1023,7 +1094,7 @@ PROJECT_ROUTES = frozenset({
     "get_project", "patch_project", "get_graph", "list_nodes", "create_node", "get_node", "patch_node",
     "delete_node", "trace_node", "node_context", "node_report", "node_impact", "list_edges", "create_edge",
     "get_edge", "patch_edge", "delete_edge", "find_paths", "board_view", "trace_path_view", "validate",
-    "kpi", "save", "reload", "export", "import_graph",
+    "kpi", "save", "reload", "export", "import_graph", "undo", "redo", "coverage", "gaps",
 })
 
 

@@ -412,6 +412,7 @@ class Workspace:
             "settings": self.settings.to_dict(),
             "engine": fastpath_describe(),
             "unsaved_changes": self.store.dirty,
+            "history": self.store.history(),
             "last_save": self.last_save.to_dict() if self.last_save else None,
         }
 
