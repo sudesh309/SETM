@@ -898,7 +898,7 @@
         "maturity": "reviewed",
         "criticality": "medium",
         "weight": "high",
-        "name": "The replacement flight-management LRU shall be form-fit-function equiv"
+        "name": "Replacement LRU fits like for like"
       },
       "provenance": {
         "created_at": "2026-09-22T02:18:59Z",
@@ -921,7 +921,7 @@
         "maturity": "reviewed",
         "criticality": "medium",
         "weight": "high",
-        "name": "The modified aircraft shall demonstrate a fuel-burn reduction of at le"
+        "name": "Fuel-burn reduction"
       },
       "provenance": {
         "created_at": "2026-09-22T02:18:59Z",
@@ -944,7 +944,7 @@
         "maturity": "reviewed",
         "criticality": "medium",
         "weight": "high",
-        "name": "The retrofit kit installed weight shall not exceed the structural weig"
+        "name": "Retrofit kit weight limit"
       },
       "provenance": {
         "created_at": "2026-09-22T02:18:59Z",
@@ -967,7 +967,7 @@
         "maturity": "reviewed",
         "criticality": "medium",
         "weight": "high",
-        "name": "The modification shall preserve the existing avionics-to-cabin data in"
+        "name": "No new avionics-to-cabin wiring"
       },
       "provenance": {
         "created_at": "2026-09-22T02:18:59Z",

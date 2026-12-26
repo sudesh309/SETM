@@ -227,12 +227,12 @@ ELEMENTS: list[tuple[str, str, str, str]] = [
     ("sys.icd_bus", "Payload-to-bus interface", "interface", "PL-IF-01"),
 ]
 
-REQUIREMENTS: list[tuple[str, str, str, str, str]] = [
-    ("req.gsd", "PL-REQ-0010", "The payload shall provide a ground sample distance of 0.5 m or better at nadir.", "system", "test"),
-    ("req.mtf", "PL-REQ-0011", "The imaging chain shall achieve an MTF of at least 0.15 at Nyquist.", "system", "analysis"),
-    ("req.mass", "PL-REQ-0020", "The payload mass shall not exceed 180 kg.", "system", "inspection"),
-    ("req.thermal", "PL-REQ-0030", "The focal plane shall be maintained at 253 K +/- 2 K in imaging mode.", "subsystem", "test"),
-    ("req.iface", "PL-REQ-0040", "The payload shall exchange science data over a SpaceWire link per the bus ICD.", "interface", "demonstration"),
+REQUIREMENTS: list[tuple[str, str, str, str, str, str]] = [
+    ("req.gsd", "PL-REQ-0010", "Ground sample distance", "The payload shall provide a ground sample distance of 0.5 m or better at nadir.", "system", "test"),
+    ("req.mtf", "PL-REQ-0011", "Imaging sharpness (MTF at Nyquist)", "The imaging chain shall achieve an MTF of at least 0.15 at Nyquist.", "system", "analysis"),
+    ("req.mass", "PL-REQ-0020", "Payload mass limit", "The payload mass shall not exceed 180 kg.", "system", "inspection"),
+    ("req.thermal", "PL-REQ-0030", "Focal plane temperature", "The focal plane shall be maintained at 253 K +/- 2 K in imaging mode.", "subsystem", "test"),
+    ("req.iface", "PL-REQ-0040", "Science data interface to the bus", "The payload shall exchange science data over a SpaceWire link per the bus ICD.", "interface", "demonstration"),
 ]
 
 RISKS: list[tuple[str, str, int, int]] = [
@@ -604,11 +604,11 @@ def build_demo(ontology: Ontology) -> GraphDocument:
     for child in ("sys.tele", "sys.focal", "sys.thermal", "sys.electronics", "sys.icd_bus"):
         link("PART_OF", child, "sys.payload")
 
-    for node_id, requirement_id, statement, level, method in REQUIREMENTS:
+    for node_id, requirement_id, name, statement, level, method in REQUIREMENTS:
         node(
             node_id,
             "Requirement",
-            name=statement[:70],
+            name=name,
             requirement_id=requirement_id,
             statement=statement,
             level=level,

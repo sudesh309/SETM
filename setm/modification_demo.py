@@ -187,26 +187,26 @@ SYSTEM_ELEMENTS: list[tuple[str, str, str, str, str | None]] = [
     ("sys.galley", "Cabin galley assembly", "equipment", "AC-40-01", "sys.cabin"),
 ]
 
-REQUIREMENTS: list[tuple[str, str, str, str, str, str]] = [
+REQUIREMENTS: list[tuple[str, str, str, str, str, str, str]] = [
     (
-        "req.dmsms", "VOY-REQ-0010",
+        "req.dmsms", "VOY-REQ-0010", "Replacement LRU fits like for like",
         "The replacement flight-management LRU shall be form-fit-function equivalent to the obsolete unit.",
         "subsystem", "inspection", "sys.fmc",
     ),
     (
-        "req.fuelburn", "VOY-REQ-0020",
+        "req.fuelburn", "VOY-REQ-0020", "Fuel-burn reduction",
         "The modified aircraft shall demonstrate a fuel-burn reduction of at least 1.5% relative to the "
         "pre-modification baseline at the typical mission profile.",
         "system", "test", "sys.propulsion",
     ),
     (
-        "req.weight", "VOY-REQ-0030",
+        "req.weight", "VOY-REQ-0030", "Retrofit kit weight limit",
         "The retrofit kit installed weight shall not exceed the structural weight budget allocated to the "
         "cabin modification.",
         "subsystem", "inspection", "sys.structure",
     ),
     (
-        "req.iface", "VOY-REQ-0040",
+        "req.iface", "VOY-REQ-0040", "No new avionics-to-cabin wiring",
         "The modification shall preserve the existing avionics-to-cabin data interface without requiring "
         "new wiring runs.",
         "interface", "demonstration", "sys.iface",
@@ -581,11 +581,11 @@ def build_modification_demo(ontology: Ontology) -> GraphDocument:
         if parent:
             link("PART_OF", node_id, parent)
 
-    for node_id, requirement_id, statement, level, method, element in REQUIREMENTS:
+    for node_id, requirement_id, name, statement, level, method, element in REQUIREMENTS:
         node(
             node_id,
             "Requirement",
-            name=statement[:70],
+            name=name,
             requirement_id=requirement_id,
             statement=statement,
             level=level,

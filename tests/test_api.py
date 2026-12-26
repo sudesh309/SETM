@@ -392,3 +392,37 @@ def test_new_routes_need_an_open_project(ontology):
     blank = Workspace.blank(Settings(ontology="aerospace-se-core"))
     for method, path in (("POST", "/api/undo"), ("POST", "/api/redo"), ("GET", "/api/coverage"), ("GET", "/api/gaps")):
         assert call(blank, method, path).status == 409
+
+
+def test_an_element_can_be_created_already_linked(workspace):
+    requirement = make(workspace, "Requirement", "Mass limit")
+    body = {"type": "Activity", "properties": {"name": "Weigh it"}, "link": {"type": "VERIFIES", "target": requirement["id"]}}
+    created = call(workspace, "POST", "/api/nodes", body)
+    assert created.status == 201
+    assert (created.body["link"]["source"], created.body["link"]["target"]) == (created.body["id"], requirement["id"])
+    call(workspace, "POST", "/api/undo", {"change": created.body["change"]})
+    assert (workspace.store.node_count, workspace.store.edge_count) == (1, 0)
+
+
+def test_a_refused_link_leaves_no_stray_element(workspace):
+    requirement = make(workspace, "Requirement", "Mass limit")
+    for link in ({"type": "VERIFIES", "source": requirement["id"]}, {"type": "VERIFIES"}, {"target": requirement["id"]}, "x"):
+        body = {"type": "Activity", "properties": {"name": "Weigh it"}, "link": link}
+        assert call(workspace, "POST", "/api/nodes", body).status == 422
+    assert workspace.store.node_count == 1
+
+
+def test_a_new_element_can_take_over_a_link_that_allows_only_one(workspace):
+    ann, work = make(workspace, "Person", "Ann"), make(workspace, "Activity", "Weigh it")
+    edge = call(
+        workspace, "POST", "/api/edges", {"type": "RESPONSIBLE_FOR", "source": ann["id"], "target": work["id"]}
+    ).body
+    link = {"type": "RESPONSIBLE_FOR", "target": work["id"]}
+    body = {"type": "Person", "properties": {"name": "Raj"}, "link": link}
+    assert call(workspace, "POST", "/api/nodes", body).status == 422
+    link["replaces"] = edge["id"]
+    raj = call(workspace, "POST", "/api/nodes", body).body
+    assert (raj["link"]["id"], raj["link"]["source"]) == (edge["id"], raj["id"])
+    call(workspace, "POST", "/api/undo")
+    assert workspace.store.edge(edge["id"]).source == ann["id"]
+    assert not workspace.store.has_node(raj["id"])

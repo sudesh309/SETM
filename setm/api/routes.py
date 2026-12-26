@@ -611,18 +611,42 @@ def create_node(workspace: Workspace, request: Request) -> Response:
     body = request.json_body()
     if "type" not in body:
         raise ValidationError("A node needs a 'type'")
+    link = body.get("link")
+    if link is not None and not (
+        isinstance(link, dict) and link.get("type") and bool(link.get("source")) != bool(link.get("target"))
+    ):
+        raise ValidationError("'link' needs a 'type' and either a 'source' or a 'target'; the new element is the other end")
     actor = request.actor or workspace.settings.actor
-    with workspace.store.change() as change:
-        node = workspace.store.add_node(
+    store = workspace.store
+    # Created in order to be linked: one step, so a refused link leaves no
+    # stray element behind and one undo removes both.
+    with store.change() as change:
+        node = store.add_node(
             str(body["type"]),
             body.get("properties") or {},
             node_id=body.get("id"),
             actor=actor,
             source=body.get("source", "ui"),
         )
+        edge = None
+        if link:
+            relation, properties = str(link["type"]), link.get("properties") or {}
+            source, target = str(link.get("source") or node.id), str(link.get("target") or node.id)
+            if link.get("replaces"):
+                # Only one is allowed (one owner, one milestone) and there is one
+                # already: point that relation at the new element.
+                edge = store.update_edge(
+                    str(link["replaces"]), properties, type_name=relation, source=source, target=target, actor=actor
+                )
+            else:
+                edge = store.add_edge(relation, source, target, properties, actor=actor, source_system="ui")
     workspace.autosave(f"add {node.type} {node.label}", actor)
     telemetry.increment("graph.nodes_created", type=node.type)
-    return Response(status=201, body={**node.to_dict(), "change": change.id})
+    result = {**node.to_dict(), "change": change.id}
+    if edge:
+        telemetry.increment("graph.edges_created", type=edge.type)
+        result["link"] = edge.to_dict()
+    return Response(status=201, body=result)
 
 
 @router.route("GET", "/api/nodes/{node_id}")
