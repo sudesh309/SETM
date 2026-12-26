@@ -131,6 +131,11 @@ export const api = {
   updateEdge: (id, body) => request('PATCH', `/api/edges/${encodeURIComponent(id)}`, { body }),
   deleteEdge: (id) => request('DELETE', `/api/edges/${encodeURIComponent(id)}`),
 
+  undo: (change) => request('POST', '/api/undo', { body: change ? { change } : {} }),
+  redo: (change) => request('POST', '/api/redo', { body: change ? { change } : {} }),
+  gaps: () => request('GET', '/api/gaps'),
+  coverage: (query) => request('GET', '/api/coverage', { query }),
+
   trace: (id, depth) => request('GET', `/api/nodes/${encodeURIComponent(id)}/trace`, { query: { depth } }),
   context: (id, query) => request('GET', `/api/nodes/${encodeURIComponent(id)}/context`, { query }),
   impact: (id, query) => request('GET', `/api/nodes/${encodeURIComponent(id)}/impact`, { query }),

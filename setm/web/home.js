@@ -1,4 +1,4 @@
-// The start page, and the new-project wizard.
+// The start page, and the new-project form.
 //
 // SETM opens here with nothing loaded. From here a project is created (with the
 // element types and relations it needs), opened from the list, or loaded -- a
@@ -12,7 +12,7 @@ import { elementTypeForm, relationForm } from './ontologies.js';
 /**
  * @param listing   GET /api/projects
  * @param examples  GET /api/examples .examples
- * @param actions   {onCreate(), onOpen(project), onLoadExample(name), onImport(text, filename)}
+ * @param actions   {onCreate(), onContinue(), onOpen(project), onLoadExample(name), onImport(text, filename)}
  */
 export function renderHome(container, listing, examples, actions) {
   const open = listing.projects.find((p) => p.current);
@@ -25,7 +25,7 @@ export function renderHome(container, listing, examples, actions) {
 
   const create = h('div', { class: 'card home-card home-create' }, [
     h('h3', { text: 'Create a new project' }),
-    h('p', { class: 'muted', text: 'Name it, choose which element types and relations it uses (Light, Full or your own mix), and add any it needs that the master does not have.' }),
+    h('p', { class: 'muted', text: 'Give it a name and pick a starting point. Everything can be changed later.' }),
     h('button', { class: 'btn btn-primary btn-large', id: 'btn-create-project', text: '+ Create new project', onClick: actions.onCreate }),
   ]);
 
@@ -45,7 +45,7 @@ export function renderHome(container, listing, examples, actions) {
     }
   });
   const load = h('div', { class: 'card home-card' }, [
-    h('h3', { text: 'Load' }),
+    h('h3', { text: 'Or start from something' }),
     h('div', { class: 'form-field' }, [
       h('label', { for: 'home-example', text: 'A worked example' }),
       h('div', { class: 'inline-row' }, [
@@ -59,7 +59,7 @@ export function renderHome(container, listing, examples, actions) {
       h('button', { class: 'btn', id: 'btn-import-project', text: 'Import file…', onClick: () => fileInput.click() }),
       fileInput,
     ]),
-    h('p', { class: 'help', text: 'Either becomes a project of its own; nothing you have is replaced.' }),
+    h('p', { class: 'help', text: 'Either opens as a separate project. Nothing you have is replaced.' }),
   ]);
 
   const list = h('div', { class: 'project-list', id: 'home-projects' });
@@ -70,15 +70,14 @@ export function renderHome(container, listing, examples, actions) {
     const preset = project.preset ? project.preset.charAt(0).toUpperCase() + project.preset.slice(1) : '';
     const detail = project.error
       ? `Cannot be read: ${project.error}`
-      : [project.programme, `${project.elements} elements`, preset && `${preset} set of element types`].filter(Boolean).join(' · ');
-    list.append(h('div', { class: `project-row${project.current ? ' current' : ''}`, 'data-name': project.name }, [
+      : [project.programme, `${project.elements} elements`, preset && (project.preset === 'custom' ? 'own choice of types' : `${preset} set of types`)].filter(Boolean).join(' · ');
+    list.append(h('div', { class: `project-row${project.current ? ' current' : ''}`, 'data-name': project.name, title: project.storage }, [
       h('div', { class: 'project-row-main' }, [
         h('strong', { text: project.name }),
         h('div', { class: 'muted', text: detail }),
-        h('div', { class: 'mono faint', text: project.storage }),
       ]),
       project.current
-        ? h('span', { class: 'pill', text: 'open' })
+        ? h('button', { class: 'btn btn-primary', text: 'Continue', onClick: actions.onContinue })
         : h('button', { class: 'btn', text: 'Open', disabled: Boolean(project.error), onClick: () => actions.onOpen(project) }),
     ]));
   }
@@ -97,7 +96,7 @@ export function renderHome(container, listing, examples, actions) {
 }
 
 // --------------------------------------------------------------------------- //
-// New project wizard: 1 details · 2 from the master · 3 its own additions
+// The new-project form: a name and a starting point; the rest is optional
 // --------------------------------------------------------------------------- //
 
 /** Mirrors setm.ontology.project.type_identifier, so new types can be linked before they exist. */
@@ -111,48 +110,43 @@ export function typeIdentifier(label) {
  * @param config   GET /api/ontologies/catalogue
  * @param options  {dirty, onCreate(payload) -> Promise, setError(message)}
  */
-export function buildProjectWizard(config, { dirty, onCreate, setError }) {
+export function buildProjectForm(config, { dirty, onCreate, setError }) {
   const light = config.presets.find((p) => p.name === 'light');
-  const picker = buildTypePicker(config, { initial: light ? { ...light, preset: 'light' } : undefined });
   const additions = { element_types: [], relations: [] };
-  let step = 1;
 
   const input = (name, placeholder = '') => h('input', { type: 'text', id: `np-${name}`, name, placeholder });
-  const details = h('div', { class: 'wizard-step', 'data-step': 1 }, [
+  const name = h('div', { class: 'form-field required' }, [
+    h('label', { for: 'np-name', text: 'Project name' }), input('name', 'e.g. Cabin retrofit'),
+  ]);
+  const more = h('details', { class: 'more-fields', id: 'np-more' }, [
+    h('summary', { text: 'More details (optional)' }),
     h('div', { class: 'np-grid' }, [
-      h('div', { class: 'form-field required' }, [h('label', { for: 'np-name', text: 'Project name' }), input('name', 'e.g. Cabin retrofit, phase B')]),
       h('div', { class: 'form-field' }, [h('label', { for: 'np-programme', text: 'Programme' }), input('programme')]),
       h('div', { class: 'form-field' }, [h('label', { for: 'np-phase', text: 'Phase' }), input('phase', 'e.g. B')]),
       h('div', { class: 'form-field' }, [h('label', { for: 'np-chief_engineer', text: 'Chief engineer' }), input('chief_engineer')]),
-    ]),
-    h('div', { class: 'form-field' }, [h('label', { for: 'np-description', text: 'Description' }), h('textarea', { id: 'np-description', name: 'description', rows: 2 })]),
-    h('div', { class: 'form-field' }, [
-      h('label', { for: 'np-format', text: 'Stored as' }),
-      h('select', { id: 'np-format', name: 'format' }, [
-        h('option', { value: 'json', text: 'JSON file — simplest, easy to back up and compare' }),
-        h('option', { value: 'sqlite', text: 'SQLite database — better for large projects' }),
+      h('div', { class: 'form-field' }, [
+        h('label', { for: 'np-format', text: 'Saved as' }),
+        h('select', { id: 'np-format', name: 'format' }, [
+          h('option', { value: 'json', text: 'A file — simplest, easy to back up' }),
+          h('option', { value: 'sqlite', text: 'A database — better for large projects' }),
+        ]),
       ]),
     ]),
-    dirty ? h('p', { class: 'setting-warn', text: 'The project you are in has unsaved changes. Creating a new one opens it and discards them — Save first to keep them.' }) : null,
-  ]);
-
-  const fromMaster = h('div', { class: 'wizard-step', 'data-step': 2 }, [
-    h('p', { class: 'muted', text: 'Which element types and relations from the master ontology this project uses. The project keeps its own copy; you can add more from the master later.' }),
-    picker.element,
+    h('div', { class: 'form-field' }, [h('label', { for: 'np-description', text: 'Description' }), h('textarea', { id: 'np-description', name: 'description', rows: 2 })]),
   ]);
 
   const ownList = h('div', { class: 'own-list', id: 'wizard-own-list' });
   const ownHost = h('div', { class: 'own-form' });
   const chosenTypes = () => {
-    const value = picker.value();
-    const names = value.node_types || config.catalogue.node_types.map((t) => t.name);
+    const picked = picker.value();
+    const names = picked.node_types || config.catalogue.node_types.map((t) => t.name);
     const fromMasterTypes = config.catalogue.node_types.filter((t) => names.includes(t.name)).map((t) => ({ name: t.name, label: t.label }));
     return [...fromMasterTypes, ...additions.element_types.map((t) => ({ name: typeIdentifier(t.label), label: t.label }))];
   };
   const renderOwn = () => {
     ownList.replaceChildren();
     if (!additions.element_types.length && !additions.relations.length) {
-      ownList.append(h('div', { class: 'muted', text: 'Nothing added yet — this step is optional.' }));
+      ownList.append(h('div', { class: 'muted small', text: 'None added.' }));
     }
     additions.element_types.forEach((t, i) => ownList.append(h('div', { class: 'own-item' }, [
       h('i', { class: 'status-dot', style: `background:${t.color}` }),
@@ -192,8 +186,9 @@ export function buildProjectWizard(config, { dirty, onCreate, setError }) {
       ]),
     ]));
   };
-  const own = h('div', { class: 'wizard-step', 'data-step': 3 }, [
-    h('p', { class: 'muted', text: 'Element types and relations only this project needs. They live in the project\'s own ontology; later, you can copy them to the master from the Ontologies page.' }),
+  const own = h('div', { class: 'own-types' }, [
+    h('div', { class: 'form-group-title', text: 'Your own types' }),
+    h('p', { class: 'muted small', text: 'Something this project needs that is not listed above. You can also do this later, under Types & relations.' }),
     h('div', { class: 'inline-row' }, [
       h('button', { class: 'btn', type: 'button', id: 'btn-own-type', text: '+ Element type', onClick: () => openForm('type') }),
       h('button', { class: 'btn', type: 'button', id: 'btn-own-relation', text: '+ Relation', onClick: () => openForm('relation') }),
@@ -203,59 +198,36 @@ export function buildProjectWizard(config, { dirty, onCreate, setError }) {
   ]);
   renderOwn();
 
-  const steps = [
-    [1, 'Project'], [2, 'From the master'], [3, 'Its own additions'],
-  ];
-  const stepper = h('ol', { class: 'stepper' });
-  const back = h('button', { class: 'btn', type: 'button', id: 'wizard-back', text: '◀ Back' });
-  const next = h('button', { class: 'btn btn-primary', type: 'button', id: 'wizard-next', text: 'Next ▶' });
-  const create = h('button', { class: 'btn btn-primary', type: 'button', id: 'wizard-create', text: 'Create project' });
-  const nameValue = () => details.querySelector('[name="name"]').value.trim();
+  const picker = buildTypePicker(config, { initial: light ? { ...light, preset: 'light' } : undefined, below: own });
+  const value = (field) => (element.querySelector(`#np-${field}`)?.value || '').trim();
 
-  const show = () => {
-    for (const panel of [details, fromMaster, own]) panel.classList.toggle('hidden', Number(panel.dataset.step) !== step);
-    stepper.replaceChildren(...steps.map(([n, label]) => h('li', { class: n === step ? 'on' : n < step ? 'done' : '' }, [
-      h('span', { class: 'step-n', text: n }), label,
-    ])));
-    back.classList.toggle('hidden', step === 1);
-    next.classList.toggle('hidden', step === 3);
-  };
-  back.addEventListener('click', () => { step -= 1; setError(''); show(); });
-  next.addEventListener('click', () => {
-    if (step === 1 && !nameValue()) { setError('Give the project a name'); return; }
-    setError('');
-    step += 1;
-    show();
-  });
-  create.addEventListener('click', async () => {
-    if (!nameValue()) { step = 1; show(); setError('Give the project a name'); return; }
-    const value = (name) => (details.querySelector(`[name="${name}"]`)?.value || '').trim();
-    create.disabled = true;
-    setError('');
-    try {
+  const element = h('div', { class: 'new-project' }, [
+    name,
+    h('div', { class: 'form-group-title', text: 'Start with' }),
+    picker.element,
+    more,
+    dirty ? h('p', { class: 'setting-warn', text: 'The project you are in has unsaved changes. Creating a new one discards them — save first to keep them.' }) : null,
+  ]);
+
+  return {
+    element,
+    async submit() {
+      if (!value('name')) throw new Error('Give the project a name');
+      const chosen = picker.value();
+      setError('');
       await onCreate({
-        name: nameValue(),
+        name: value('name'),
         programme: value('programme'),
         phase: value('phase'),
         chief_engineer: value('chief_engineer'),
         description: value('description'),
         format: value('format') || 'json',
-        ...picker.value(),
-        additions,
+        ...chosen,
+        // Added under "Choose types…", then switched back to Light or Full: not wanted after all.
+        additions: chosen.preset === 'custom' ? additions : { element_types: [], relations: [] },
         open: true,
         force: dirty,
       });
-    } catch (error) {
-      setError(error.message);
-    } finally {
-      create.disabled = false;
-    }
-  });
-
-  const element = h('div', { class: 'wizard' }, [
-    stepper, details, fromMaster, own,
-    h('div', { class: 'wizard-nav' }, [back, h('span', { class: 'spacer' }), next, create]),
-  ]);
-  show();
-  return element;
+    },
+  };
 }

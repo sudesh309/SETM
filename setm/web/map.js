@@ -1,4 +1,4 @@
-// The Dashboard map: a clear, structured view of the project.
+// The map: a clear, structured view of the project, or of one list and its links.
 //
 // Instead of a force-directed network (everything connected to everything,
 // labels piled on top of each other), elements sit in five fixed columns --
@@ -9,8 +9,8 @@
 // relation links it in.
 
 import { h } from './forms.js';
+import { LANES } from './model.js';
 
-const LANES = ['Why', 'What', 'How', 'Who', 'When'];
 const SVG = 'http://www.w3.org/2000/svg';
 
 export class MapView {
@@ -42,11 +42,12 @@ export class MapView {
     this._resizeObserver.observe(this.scroller);
   }
 
-  /** nodes: [{id, label, type, type_label, color, category, status}], edges: [{id, source, target, label, color}] */
-  setData(nodes, edges, totalNodes = nodes.length) {
+  /** nodes: [{id, label, type, type_label, color, category, status, order}], edges: [{id, source, target, label, color}] */
+  setData(nodes, edges, { total = nodes.length, whole = true } = {}) {
     this.nodes = nodes;
     this.edges = edges;
-    this.totalNodes = totalNodes;
+    this.totalNodes = total;
+    this.whole = whole;
     this.byId = new Map(nodes.map((n) => [n.id, n]));
     if (this.focusId && !this.byId.has(this.focusId)) this.focusId = null;
     this.render();
@@ -62,10 +63,16 @@ export class MapView {
   }
 
   clearFocus() {
-    this.focusId = null;
-    this.history = [];
+    this.reset();
     this.render();
     this.onClear();
+  }
+
+  /** Start afresh, for another list: no focus, and nowhere to go back to. */
+  reset() {
+    this.focusId = null;
+    this.hoverId = null;
+    this.history = [];
   }
 
   back() {
@@ -113,7 +120,10 @@ export class MapView {
     this.visibleIds = new Set(visible.map((n) => n.id));
     this._renderBar(visible.length);
 
-    const lanes = [...LANES];
+    // The whole project keeps all five columns, so an empty one says something.
+    // A part of it shows only the columns it reaches: there an empty one is just space.
+    const reached = new Set(visible.map((n) => n.category));
+    const lanes = LANES.filter((lane) => (this.whole && !distance) || reached.has(lane));
     if (visible.some((n) => !LANES.includes(n.category))) lanes.push('Other');
     this.grid.style.setProperty('--lanes', lanes.length);
     this.cards = new Map();
@@ -121,10 +131,12 @@ export class MapView {
       const members = visible
         .filter((n) => (LANES.includes(n.category) ? n.category : 'Other') === lane)
         .sort((a, b) => (distance ? distance.get(a.id) - distance.get(b.id) : 0)
-          || a.type_label.localeCompare(b.type_label) || a.label.localeCompare(b.label));
+          || a.type_label.localeCompare(b.type_label)
+          // Gates read in programme order when they say what it is.
+          || (a.order ?? Infinity) - (b.order ?? Infinity) || a.label.localeCompare(b.label, undefined, { numeric: true }));
       const body = h('div', { class: 'lane-body' });
       for (const node of members) body.append(this._card(node, distance));
-      if (!members.length) body.append(h('div', { class: 'lane-empty', text: distance ? '—' : 'Nothing here yet' }));
+      if (!members.length) body.append(h('div', { class: 'lane-empty', text: this.nodes.length < this.totalNodes ? 'None shown' : 'Nothing here yet' }));
       return h('section', { class: `lane lane-${lane.toLowerCase()}` }, [
         h('header', { class: 'lane-head' }, [
           h('span', { class: 'lane-name', text: lane }),
@@ -166,7 +178,7 @@ export class MapView {
       class: `map-card${node.id === this.focusId ? ' focused' : ''}${distance && distance.get(node.id) === 2 ? ' far' : ''}`,
       'data-id': node.id,
       style: `--card-colour:${node.color}`,
-      title: `${node.type_label}: ${node.label}${node.status ? ` (${node.status})` : ''}\nClick to focus · double-click to open`,
+      title: `${node.type_label}: ${node.label}${node.status ? ` (${node.status})` : ''}\nClick to focus`,
       onClick: () => {
         this.focus(node.id);
         this.onSelect(node.id);
@@ -240,7 +252,7 @@ export class MapView {
       if (Math.abs(a.left - b.left) < 4) {
         // Same column: an arc bowing out to the right.
         const x = a.right;
-        const bow = 26 + Math.min(60, Math.abs(a.mid - b.mid) / 6);
+        const bow = 22 + Math.min(20, Math.abs(a.mid - b.mid) / 8);
         d = `M${x},${a.mid} C${x + bow},${a.mid} ${x + bow},${b.mid} ${x},${b.mid}`;
       } else {
         const [from, to] = a.left < b.left ? [a, b] : [b, a];
