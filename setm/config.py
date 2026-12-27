@@ -64,20 +64,27 @@ FIELD_SPECS: tuple[FieldSpec, ...] = (
         placeholder="./data/projects", env_var="SETM_PROJECTS_DIR",
     ),
     FieldSpec(
-        "ontology", "Ontology", "string", "Ontology",
-        "Path to an ontology file, or the name of one shipped in ontologies/.",
+        "ontology", "Starting library", "string", "Types & relations",
+        "The ontology SETM starts from: a file, or the name of one shipped in ontologies/.",
         placeholder="aerospace-se-core", reopens_workspace=True, env_var="SETM_ONTOLOGY",
     ),
     FieldSpec(
-        "overlays", "Overlays", "list", "Ontology",
+        "master_ontology", "Shared library file", "string", "Types & relations",
+        "Where the library that all projects share is kept. Projects copy their types "
+        "from it and can copy new ones back. SETM writes this file the first time that "
+        "happens; until then the starting library above is used.",
+        placeholder="./data/ontologies/master.json", env_var="SETM_MASTER_ONTOLOGY",
+    ),
+    FieldSpec(
+        "overlays", "Overlays", "list", "Types & relations",
         "Extra ontology files layered on top, for per-programme tailoring. "
         "One path per line.",
         placeholder="./ontologies/my-programme-overlay.yaml", reopens_workspace=True,
     ),
     FieldSpec(
-        "strict", "Strict validation", "boolean", "Ontology",
-        "Reject any property the ontology does not declare. Recommended once the "
-        "vocabulary has settled; leave off while importing legacy data.",
+        "strict", "Strict validation", "boolean", "Types & relations",
+        "Reject any field a type does not declare. Recommended once the types "
+        "have settled; leave off while importing legacy data.",
         env_var="SETM_STRICT",
     ),
     FieldSpec(
@@ -152,6 +159,8 @@ class Settings:
     projects_dir: str = "./data/projects"
     #: Ontology file path or the name of a built-in ontology.
     ontology: str = "aerospace-se-core"
+    #: The managed master ontology (seeded from ``ontology`` on the first merge).
+    master_ontology: str = "./data/ontologies/master.json"
     #: Extra ontology files layered on top of the main one.
     overlays: list[str] = field(default_factory=list)
     #: Reject properties that the ontology does not declare.

@@ -1,133 +1,341 @@
-// Application controller: state, wiring and the inspector.
+// Application controller: what is open, where we are, and every change made.
+//
+// The screens live in their own files and only draw what they are given. This
+// file holds the state, moves between places, sends changes to the server, and
+// offers to undo them.
 
 import { api, download, setToken } from './api.js';
-import { GraphView } from './graph.js';
-import { buildPropertyForm, formatValue, h, readPropertyForm } from './forms.js';
+import { buildPropertyForm, elementPicker, essentialFields, h, readPropertyForm } from './forms.js';
+import { MapView } from './map.js';
+import { renderNav, REPORT_TABS, tabRow } from './nav.js';
+import { forgetLists, listState, renderList } from './lists.js';
+import { renderDetails } from './detail.js';
+import { buildLinkDialog, linksBetween } from './links.js';
+import { renderConnections, renderCoverage } from './trace.js';
 import {
-  renderKpis, renderMilestones, renderOntology, renderSettings, renderSystem, renderTools, renderWorkload,
+  downloadLink, renderKpis, renderMilestones, renderSettings, renderSystem, renderTools, renderWorkload,
 } from './views.js';
-import { renderTree } from './tree.js';
-import { renderOverview, topRisks } from './overview.js';
-import { buildTypePicker, describeProfile } from './configure.js';
+import { nextSteps, renderOverview, topRisks } from './overview.js';
+import { buildProjectForm, renderHome } from './home.js';
+import { elementTypeForm, relationForm, renderOntologies } from './ontologies.js';
+import {
+  concreteTypes, countOf, inSentence, keyProperty, orderOf, plural, questionRank, typesByLane,
+} from './model.js';
+import {
+  closeModal, modalError, modalOpen, openModal, restoreTheme, toast, toggleTheme, withdrawUndoOffers,
+} from './ui.js';
 
 const state = {
   ontology: null,
+  project: null,
   graph: { nodes: [], edges: [] },
   nodesById: new Map(),
+  gaps: { rules: [], byNode: new Map() },
   selectedId: null,
-  hiddenNodeTypes: new Set(),
-  hiddenEdgeTypes: new Set(),
-  hiddenWeights: new Set(),
-  search: '',
-  view: 'overview',
+  view: 'home',
+  arg: null,
   dirty: false,
-  graphFitted: false,
+  projectOpen: false,
+  history: { undo: null, redo: null },
+  ontologyTab: 'project',
+  compareShowAll: false,
+  trace: null,
+  mapFilter: null,
 };
 
+/** Where the Trace page and the map filter start in a freshly opened project. */
+function resetWork() {
+  state.selectedId = null;
+  state.trace = { from: null, to: null, result: null, shown: 5, rows: '', columns: '', relation: '', uncoveredOnly: false, text: '' };
+  state.mapFilter = { text: '', types: new Set(), questions: new Set(), weights: new Set(), relation: '' };
+  forgetLists();
+}
+resetWork();
+
 const el = (id) => document.getElementById(id);
-let graphView;
+let mapView;
+let search;
+
+/** Places that make sense with no project open. */
+const WITHOUT_PROJECT = new Set(['projects', 'settings']);
+const VIEWS = new Set(['projects', 'home', 'list', 'map', 'trace', 'reports', 'types', 'system', 'settings']);
 
 // --------------------------------------------------------------------- init
 async function boot() {
   restoreTheme();
   window.addEventListener('setm:error', (event) => toast(event.detail, 'error'));
   wireChrome();
-  graphView = new GraphView(el('graph-canvas'), {
-    onSelect: (node) => selectNode(node.id),
-    onHover: showTooltip,
-    onBackground: () => selectNode(null),
+  mapView = new MapView(el('map'), {
+    onSelect: (id) => select(id),
+    onClear: () => select(null),
   });
 
   try {
-    state.ontology = await api.ontology();
-    await refreshGraph();
-    await refreshHeader();
-    buildFilters();
-    // The graph canvas starts hidden behind the overview, so it has no size to
-    // fit to yet; switchView('graph') fits it the first time it is shown.
-    await switchView(state.view);
+    const health = await refreshHeader();
+    if (health.project_open) {
+      await loadProject();
+      const { view, arg, id } = readAddress();
+      await go(view || 'home', arg, { id, record: 'replace' });
+    } else {
+      await go('projects', null, { record: 'replace' });
+    }
   } catch (error) {
     toast(error.message, 'error');
   }
 }
 
+/** Read everything the page works from for the open project. */
+async function loadProject() {
+  // Nothing drawn for the last project may be clicked while this one loads.
+  for (const page of ['projects', 'home', 'types', 'trace', 'reports', 'settings', 'system']) el(`${page}-body`).replaceChildren();
+  state.ontology = await api.ontology();
+  await refreshGraph();
+}
+
 async function refreshHeader() {
   const health = await api.health();
+  state.projectOpen = Boolean(health.project_open);
+  document.body.classList.toggle('no-project', !state.projectOpen);
   state.serverRevision = health.graph?.revision;
-  const project = health.graph ? await api.project() : {};
+  state.history = health.history || { undo: null, redo: null };
+  showHistory();
+  if (!state.projectOpen) {
+    state.project = null;
+    el('project-name').textContent = 'No project open';
+    el('project-meta').textContent = '';
+    document.title = 'SETM';
+    setDirty(false);
+    return health;
+  }
+  const project = state.project = await api.project();
   el('project-name').textContent = project.name || 'Untitled project';
-  el('project-meta').textContent = [
-    project.programme,
-    project.phase ? `phase ${project.phase}` : '',
-    `${health.graph.nodes} elements`,
-    `${health.storage.scheme} storage`,
-  ].filter(Boolean).join(' · ');
+  el('project-meta').textContent = [project.programme, project.phase ? `phase ${project.phase}` : ''].filter(Boolean).join(' · ');
+  document.title = `${project.name || 'Untitled project'} — SETM`;
   setDirty(health.unsaved_changes);
   return health;
 }
 
 async function refreshGraph() {
-  const payload = await api.graph({ limit: 8000 });
-  state.graph = payload;
-  state.nodesById = new Map(payload.nodes.map((n) => [n.id, n]));
-  applyFilters();
-  updateStats();
+  const [graph] = await Promise.all([api.graph({ limit: 8000 }), refreshGaps()]);
+  state.graph = graph;
+  indexGraph();
 }
 
-// ------------------------------------------------------------------ filters
-function buildFilters() {
+async function refreshGaps() {
+  const { rules, gaps } = await api.gaps();
+  const byRelation = new Map(rules.map((rule) => [rule.relation, rule]));
+  state.gaps = {
+    rules,
+    byNode: new Map(Object.entries(gaps).map(([id, relations]) => [id, relations.map((r) => byRelation.get(r))])),
+  };
+}
+
+async function refreshAll() {
+  await Promise.all([refreshGraph(), refreshHeader()]);
+}
+
+function indexGraph() {
+  state.nodesById = new Map(state.graph.nodes.map((n) => [n.id, n]));
+  state.links = new Map();
+  for (const edge of state.graph.edges) {
+    for (const end of [edge.source, edge.target]) state.links.set(end, (state.links.get(end) || 0) + 1);
+  }
+  state.searchText = null;
+}
+
+// ------------------------------------------------------------ getting around
+// Each place has an address (#list/Requirement/req-12), so the browser's Back
+// button, a reload and a bookmark all do what people expect.
+
+function readAddress() {
+  const [view, arg, id] = window.location.hash.slice(1).split('/').map(decodeURIComponent);
+  return VIEWS.has(view) ? { view, arg: arg || null, id: id || null } : { view: null };
+}
+
+function writeAddress(record) {
+  const parts = [state.view, state.arg, ['list', 'map'].includes(state.view) ? state.selectedId : null].filter(Boolean);
+  const address = `#${parts.map(encodeURIComponent).join('/')}`;
+  if (address === window.location.hash) return;
+  if (record === 'push') window.history.pushState(null, '', address);
+  else window.history.replaceState(null, '', address);
+}
+
+/**
+ * Go somewhere.
+ * @param options {id: element to open there, record: 'push' | 'replace' the browser history}
+ */
+async function go(view, arg = null, { id = null, record = 'push' } = {}) {
+  if (!state.projectOpen && !WITHOUT_PROJECT.has(view)) [view, arg, id] = ['projects', null, null];
+  if (view === 'list' || view === 'map') {
+    if (arg !== 'all' && !concreteTypes(state.ontology).some((t) => t.name === arg)) arg = 'all';
+  } else if (view === 'reports') arg = REPORT_TABS.some(([name]) => name === arg) ? arg : 'kpi';
+  else if (view === 'trace') arg = arg === 'coverage' ? 'coverage' : 'connections';
+  else arg = null;
+
+  state.view = view;
+  state.arg = arg;
+  state.selectedId = id && state.nodesById.has(id) ? id : null;
+  writeAddress(record);
+  closeMenus();
+  document.body.classList.remove('nav-open');
+
+  const section = view === 'list' || view === 'map' ? 'work' : view;
+  for (const page of document.querySelectorAll('.view')) page.classList.toggle('active', page.id === `view-${section}`);
+  if (state.selectedId && view === 'list') showRow(state.selectedId);
+  if (view === 'map') {
+    if (state.selectedId) mapView.focusId = state.selectedId;
+    else mapView.reset();
+  }
+  await render();
+  // An empty list has one thing to do in it.
+  if (view === 'list' && document.querySelector('#work-list .empty-state')) el('quick-add')?.focus();
+}
+
+/** Draw the place we are in, from what is currently known. */
+async function render() {
+  drawNav();
+  const { view, arg } = state;
+  try {
+    if (view === 'projects') await showProjects();
+    else if (view === 'home') await showHome();
+    else if (view === 'list' || view === 'map') await showWork();
+    else if (view === 'trace') await showTrace();
+    else if (view === 'reports') await showReport(arg);
+    else if (view === 'types') await showOntologies();
+    else if (view === 'settings') await showSettings();
+    else if (view === 'system') await showSystem();
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+function drawNav() {
   const counts = new Map();
-  for (const node of state.graph.nodes) counts.set(node.type, (counts.get(node.type) || 0) + 1);
-
-  const typeContainer = el('type-filters');
-  typeContainer.replaceChildren();
-  const types = Object.values(state.ontology.node_types).filter((t) => !t.abstract);
-  types.sort((a, b) => (a.category || '').localeCompare(b.category) || a.label.localeCompare(b.label));
-  for (const spec of types) {
-    typeContainer.append(filterRow(spec.name, spec.label, spec.color, counts.get(spec.name) || 0, state.hiddenNodeTypes));
-  }
-
-  const edgeCounts = new Map();
-  for (const edge of state.graph.edges) edgeCounts.set(edge.type, (edgeCounts.get(edge.type) || 0) + 1);
-
-  const questions = [...new Set(Object.values(state.ontology.edge_types).map((e) => e.question).filter(Boolean))];
-  const questionContainer = el('question-filters');
-  questionContainer.replaceChildren();
-  for (const question of questions) {
-    questionContainer.append(h('button', {
-      class: 'chip on',
-      'data-question': question,
-      text: question,
-      onClick: (event) => toggleQuestion(question, event.currentTarget),
-    }));
-  }
-
-  const edgeContainer = el('edge-filters');
-  edgeContainer.replaceChildren();
-  for (const spec of Object.values(state.ontology.edge_types)) {
-    edgeContainer.append(filterRow(spec.name, spec.label, spec.color, edgeCounts.get(spec.name) || 0, state.hiddenEdgeTypes));
-  }
-
-  const weightCounts = new Map();
+  const gapCounts = new Map();
   for (const node of state.graph.nodes) {
-    const weight = weightOf(node);
-    weightCounts.set(weight, (weightCounts.get(weight) || 0) + 1);
+    counts.set(node.type, (counts.get(node.type) || 0) + 1);
+    if (state.gaps.byNode.has(node.id)) gapCounts.set(node.type, (gapCounts.get(node.type) || 0) + 1);
   }
-  const weightContainer = el('weight-filters');
-  weightContainer.replaceChildren();
-  for (const weight of WEIGHTS) {
-    const chip = h('button', {
-      class: `chip weight-${weight}${state.hiddenWeights.has(weight) ? '' : ' on'}`,
-      text: `${weight} ${weightCounts.get(weight) || 0}`,
-      onClick: () => {
-        if (state.hiddenWeights.has(weight)) state.hiddenWeights.delete(weight);
-        else state.hiddenWeights.add(weight);
-        chip.classList.toggle('on');
-        applyFilters();
-      },
-    });
-    weightContainer.append(chip);
+  renderNav(el('nav'), {
+    ontology: state.ontology,
+    counts,
+    gapCounts,
+    view: state.view === 'map' ? 'list' : state.view,
+    arg: state.arg,
+    projectOpen: state.projectOpen,
+  }, (view, arg) => go(state.view === 'map' && view === 'list' ? 'map' : view, arg));
+}
+
+/** Open an element wherever that makes sense from here: search, reports and links all use this. */
+async function openElement(id) {
+  const node = state.nodesById.get(id);
+  if (!node) { toast('That element is no longer in the project', 'error'); return; }
+  const inPlace = (state.view === 'list' && (state.arg === 'all' || state.arg === node.type))
+    || (state.view === 'map' && mapView.byId?.has(id));
+  if (inPlace) {
+    if (state.view === 'map') mapView.focus(id);
+    else if (showRow(id)) await render();
+    await select(id);
+    document.querySelector(`#work-list tr[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
+    return;
   }
+  await go(state.view === 'map' ? 'map' : 'list', node.type, { id });
+  document.querySelector(`#work-list tr[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'center' });
+}
+
+/** Make sure a list's filter is not hiding this element. Says whether anything changed. */
+function showRow(id) {
+  if (document.querySelector(`#work-list tr[data-id="${CSS.escape(id)}"]`) && state.drawnList === state.arg) return false;
+  const view = listState(state.arg);
+  view.text = '';
+  view.gapsOnly = false;
+  view.mustShow = id;
+  return true;
+}
+
+// ------------------------------------------------------ lists, map, details
+async function showWork() {
+  const { arg, view, ontology } = state;
+  const spec = arg === 'all' ? null : ontology.node_types[arg];
+  el('work-title').textContent = spec ? plural(spec.label) : 'All elements';
+  el('work-help').textContent = spec?.description || (spec ? '' : 'Everything in the project, whatever its type.');
+  const map = view === 'map';
+  el('show-list').classList.toggle('on', !map);
+  el('show-map').classList.toggle('on', map);
+  el('show-list').setAttribute('aria-pressed', String(!map));
+  el('show-map').setAttribute('aria-pressed', String(map));
+  el('work-list').classList.toggle('hidden', map);
+  el('work-map').classList.toggle('hidden', !map);
+  if (map) drawMap(); else drawList();
+  await drawDetails();
+}
+
+function drawList() {
+  state.drawnList = state.arg;
+  renderList(el('work-list'), {
+    name: state.arg,
+    ontology: state.ontology,
+    nodes: state.graph.nodes,
+    links: state.links,
+    gaps: state.gaps.byNode,
+    selectedId: state.selectedId,
+    justAdded: state.justAdded,
+  }, {
+    onOpen: (id) => select(id),
+    onQuickAdd: (name) => quickAdd(state.arg, name),
+    onAddForm: (type, values) => openElementForm({ type, values }),
+    onSet: setValue,
+    onDelete: deleteNode,
+    onFixGap: (id, rule) => openLink({ fromId: id, relation: rule.relation, direction: rule.direction }),
+  });
+  state.justAdded = null;
+}
+
+/** Open an element's details beside the list or map, or close them. */
+async function select(id) {
+  state.selectedId = id;
+  writeAddress('replace');
+  for (const row of document.querySelectorAll('#work-list tr.list-row')) row.classList.toggle('selected', row.dataset.id === id);
+  await drawDetails();
+}
+
+async function drawDetails() {
+  const panel = el('details');
+  const id = state.selectedId;
+  panel.classList.toggle('hidden', !id);
+  if (!id) { panel.replaceChildren(); delete panel.dataset.id; panel.inert = false; return; }
+  // Until the new element arrives the panel still shows the last one. Its buttons
+  // must not work meanwhile: a quick click on Delete would hit the wrong element.
+  if (panel.dataset.id !== id) panel.inert = true;
+  let trace;
+  try {
+    trace = await api.trace(id, 2);
+  } catch (error) {
+    if (state.selectedId === id) { panel.replaceChildren(); delete panel.dataset.id; panel.inert = false; }
+    toast(error.message, 'error');
+    return;
+  }
+  if (state.selectedId !== id) return; // another click came first
+  panel.inert = false;
+  renderDetails(panel, { trace, ontology: state.ontology, gaps: state.gaps.byNode.get(id) || [] }, {
+    onOpen: openElement,
+    onClose: closeDetails,
+    onEdit: (nodeId) => openElementForm({ id: nodeId }),
+    onSet: setValue,
+    onLink: (nodeId, preset = {}) => openLink({ fromId: nodeId, ...preset }),
+    onEditLink: (edgeId, nodeId) => openLink({ fromId: nodeId, edge: state.graph.edges.find((e) => e.id === edgeId) }),
+    onUnlink: deleteEdge,
+    onTrace: (nodeId) => { Object.assign(state.trace, { from: nodeId, to: null, result: null }); go('trace', 'connections'); },
+    onReport: openReportDialog,
+    onDelete: deleteNode,
+  });
+}
+
+function closeDetails() {
+  const row = document.querySelector('#work-list tr.selected');
+  select(null);
+  if (state.view === 'map') mapView.clearFocus();
+  row?.focus();
 }
 
 const WEIGHTS = ['high', 'medium', 'low'];
@@ -138,893 +346,98 @@ function weightOf(element) {
   return WEIGHTS.includes(value) ? value : 'high';
 }
 
-function filterRow(name, label, colour, count, hiddenSet) {
-  const row = h('div', { class: `filter-row${hiddenSet.has(name) ? ' off' : ''}`, 'data-name': name }, [
-    h('i', { class: 'swatch', style: `background:${colour}` }),
-    h('span', { text: label }),
-    h('span', { class: 'filter-count', text: count }),
-  ]);
-  row.addEventListener('click', () => {
-    if (hiddenSet.has(name)) hiddenSet.delete(name); else hiddenSet.add(name);
-    row.classList.toggle('off');
-    applyFilters();
+/** The map of a list is that list plus everything directly linked to it; "All elements" is the lot. */
+function drawMap() {
+  const { ontology, arg, mapFilter } = state;
+  let scopeEdges = state.graph.edges;
+  let scope = state.graph.nodes;
+  if (arg !== 'all') {
+    const isMine = (id) => state.nodesById.get(id)?.type === arg;
+    scopeEdges = scopeEdges.filter((e) => isMine(e.source) || isMine(e.target));
+    const near = new Set(scopeEdges.flatMap((e) => [e.source, e.target]));
+    scope = scope.filter((n) => n.type === arg || near.has(n.id));
+  }
+  drawMapFilter(scope, scopeEdges);
+
+  const needle = mapFilter.text.trim().toLowerCase();
+  const visible = scope.filter((node) => !mapFilter.types.has(node.type) && !mapFilter.weights.has(weightOf(node))
+    && (!needle || node.id === state.selectedId || searchTextOf(node).includes(needle)));
+  const ids = new Set(visible.map((n) => n.id));
+  const edges = scopeEdges.filter((e) => ids.has(e.source) && ids.has(e.target)
+    && !mapFilter.questions.has(e.question || 'other') && (!mapFilter.relation || e.type === mapFilter.relation));
+  mapView.setData(visible.map((node) => {
+    const spec = ontology.node_types[node.type] || {};
+    const key = keyProperty(ontology, spec);
+    return {
+      id: node.id,
+      label: node.label,
+      type: node.type,
+      type_label: spec.label || node.type,
+      category: spec.category || 'Other',
+      color: spec.color || node.color,
+      status: /status$/.test(key?.name || '') ? node.properties?.[key.name] || '' : '',
+      order: orderOf(ontology, node),
+    };
+  }), edges.map((edge) => ({
+    id: edge.id, source: edge.source, target: edge.target, label: edge.label, color: ontology.edge_types[edge.type]?.color,
+  })), { total: scope.length, whole: arg === 'all' });
+}
+
+function drawMapFilter(scope, edges) {
+  const filter = state.mapFilter;
+  const chip = (label, set, value, className = '') => h('button', {
+    class: `chip ${className}${set.has(value) ? '' : ' on'}`, 'aria-pressed': String(!set.has(value)), text: label,
+    onClick: () => { if (set.has(value)) set.delete(value); else set.add(value); drawMap(); },
   });
-  return row;
-}
+  const present = new Map();
+  for (const node of scope) present.set(node.type, (present.get(node.type) || 0) + 1);
+  const relations = [...new Set(edges.map((e) => e.type))]
+    .map((name) => state.ontology.edge_types[name]).filter(Boolean).sort((a, b) => a.label.localeCompare(b.label));
+  const questions = [...new Set(edges.map((e) => e.question || 'other'))].sort((a, b) => questionRank(a) - questionRank(b));
+  const hidden = [filter.types, filter.questions, filter.weights].some((s) => s.size) || filter.relation || filter.text;
+  el('map-filter-note').textContent = hidden ? '— some elements or links are hidden' : '';
 
-function toggleQuestion(question, button) {
-  const specs = Object.values(state.ontology.edge_types).filter((e) => e.question === question);
-  const turningOff = button.classList.contains('on');
-  for (const spec of specs) {
-    if (turningOff) state.hiddenEdgeTypes.add(spec.name);
-    else state.hiddenEdgeTypes.delete(spec.name);
-  }
-  button.classList.toggle('on');
-  for (const row of el('edge-filters').children) {
-    row.classList.toggle('off', state.hiddenEdgeTypes.has(row.dataset.name));
-  }
-  applyFilters();
-}
-
-function applyFilters() {
-  const needle = state.search.trim().toLowerCase();
-  const visibleNodes = state.graph.nodes.filter((node) => {
-    if (state.hiddenNodeTypes.has(node.type)) return false;
-    if (state.hiddenWeights.has(weightOf(node))) return false;
-    if (!needle) return true;
-    const haystack = `${node.id} ${node.label} ${Object.values(node.properties || {}).join(' ')}`.toLowerCase();
-    return haystack.includes(needle);
+  const typing = document.activeElement?.id === 'map-find';
+  const find = h('input', {
+    type: 'search', id: 'map-find', placeholder: 'Name, ID or any value…', value: filter.text, 'aria-label': 'Find on the map',
+    onInput: (event) => { filter.text = event.target.value; drawMap(); },
   });
-  const visibleIds = new Set(visibleNodes.map((n) => n.id));
-  const visibleEdges = state.graph.edges.filter(
-    (edge) => !state.hiddenEdgeTypes.has(edge.type)
-      && !state.hiddenWeights.has(weightOf(edge))
-      && visibleIds.has(edge.source) && visibleIds.has(edge.target),
-  );
-
-  const decorated = visibleNodes.map((node) => {
-    const spec = state.ontology.node_types[node.type] || {};
-    return { ...node, color: spec.color || node.color, shape: spec.shape || 'round' };
-  });
-  const decoratedEdges = visibleEdges.map((edge) => {
-    const spec = state.ontology.edge_types[edge.type] || {};
-    return { ...edge, color: spec.color, style: spec.style, weight: weightOf(edge) };
-  });
-
-  graphView.setData(decorated, decoratedEdges);
-  graphView.select(state.selectedId);
-  updateStats(visibleNodes.length, visibleEdges.length);
-}
-
-function updateStats(nodeCount, edgeCount) {
-  el('graph-stats').replaceChildren(
-    h('span', { text: `${nodeCount ?? state.graph.nodes.length} shown of ${state.graph.nodes.length} elements` }),
-    h('span', { text: `${edgeCount ?? state.graph.edges.length} relations` }),
-  );
-}
-
-// --------------------------------------------------------------- inspector
-async function selectNode(id) {
-  state.selectedId = id;
-  graphView.select(id);
-  const inspector = el('inspector');
-  if (!id) {
-    inspector.replaceChildren(h('div', { class: 'empty-state' }, [
-      h('h3', { text: 'Nothing selected' }),
-      h('p', { text: "Pick an element in the graph, or create one, to see its properties and full traceability." }),
-    ]));
-    return;
-  }
-
-  try {
-    const trace = await api.trace(id, 2);
-    renderInspector(trace);
-  } catch (error) {
-    toast(error.message, 'error');
-  }
-}
-
-function renderInspector(trace) {
-  const inspector = el('inspector');
-  const node = trace.node;
-  const spec = state.ontology.node_types[node.type] || { label: node.type, properties: {} };
-  inspector.replaceChildren();
-
-  const head = h('div', { class: 'insp-head' }, [
-    h('div', { class: 'insp-type' }, [
-      h('i', { class: 'swatch', style: `background:${spec.color}` }),
-      spec.label,
-    ]),
-    h('h3', {}, [
-      node.label,
-      h('span', { class: `badge ${weightOf(node)}`, text: weightOf(node) }),
-    ]),
-    h('div', { class: 'mono muted', text: node.id }),
-    h('div', { class: 'insp-actions' }, [
-      h('button', { class: 'btn', text: 'Edit', onClick: () => openNodeDialog(node.id) }),
-      h('button', { class: 'btn', text: 'Link…', onClick: () => openEdgeDialog(node.id) }),
-      h('button', { class: 'btn', text: 'Report…', onClick: () => openReportDialog(node.id) }),
-      h('button', { class: 'btn', text: 'Focus', onClick: () => { graphView.centreOn(node.id); } }),
-      h('button', { class: 'btn btn-danger', text: 'Delete', onClick: () => deleteNode(node.id) }),
-    ]),
-  ]);
-  inspector.append(head);
-
-  // Completeness: which management questions this element can answer.
-  const completeness = trace.completeness || {};
-  const missing = Object.entries(completeness.missing || {});
-  if (missing.length) {
-    inspector.append(h('div', { class: 'section-title', text: 'Traceability gaps' }));
-    const list = h('div', { class: 'gap-list' });
-    for (const [question, relations] of missing) {
-      list.append(h('div', { style: 'margin-bottom:4px' }, [
-        `No "${question}" link — add `,
-        ...relations.map((r) => h('code', { text: state.ontology.edge_types[r]?.label || r })),
-      ]));
-    }
-    inspector.append(list);
-  }
-
-  const questionOrder = ['who', 'when', 'why', 'how', 'what', 'where', 'other'];
-  const questions = trace.questions || {};
-  if (Object.keys(questions).length) {
-    inspector.append(h('div', { class: 'section-title', text: 'Traceability' }));
-    for (const question of questionOrder) {
-      const items = questions[question];
-      if (!items || !items.length) continue;
-      const group = h('div', { class: 'rel-group' }, [h('div', { class: 'rel-question', text: question })]);
-      for (const item of items) {
-        group.append(h('div', { class: 'rel-item' }, [
-          h('span', { class: 'rel-verb', text: item.relation_label }),
-          h('span', { class: 'rel-target', text: item.node.label, onClick: () => selectNode(item.node.id) }),
-          h('button', { class: 'rel-del', text: '×', title: 'Remove this relation', onClick: () => deleteEdge(item.edge_id) }),
-        ]));
-      }
-      inspector.append(group);
-    }
-  }
-
-  inspector.append(h('div', { class: 'section-title', text: 'Properties' }));
-  const properties = h('dl', { class: 'prop-grid' });
-  for (const propertySpec of Object.values(spec.properties || {})) {
-    const value = node.properties[propertySpec.name];
-    if (value === undefined || value === null || value === '') continue;
-    properties.append(h('dt', { text: propertySpec.label }), h('dd', { text: formatValue(value) }));
-  }
-  if (!properties.children.length) properties.append(h('dd', { class: 'muted', text: 'No properties recorded yet.' }));
-  inspector.append(properties);
-
-  inspector.append(h('div', { class: 'section-title', text: 'Impact' }));
-  inspector.append(h('div', { class: 'muted', style: 'font-size:12.5px;line-height:1.6' }, [
-    `${trace.downstream.length} element(s) depend on this one; it draws on ${trace.upstream.length} upstream element(s).`,
-  ]));
-
-  inspector.append(h('div', { class: 'section-title', text: 'Provenance' }));
-  const provenance = trace.provenance || {};
-  inspector.append(h('dl', { class: 'prop-grid' }, [
-    h('dt', { text: 'Created' }), h('dd', { text: `${provenance.created_at} by ${provenance.created_by}` }),
-    h('dt', { text: 'Updated' }), h('dd', { text: `${provenance.updated_at} by ${provenance.updated_by}` }),
-    h('dt', { text: 'Revision' }), h('dd', { text: provenance.revision }),
-    h('dt', { text: 'Source' }), h('dd', { text: provenance.source }),
-  ]));
-}
-
-// ------------------------------------------------------------------ dialogs
-function openModal(title, body, onConfirm, { confirmLabel = 'Save', wide = false, cancel = true } = {}) {
-  el('modal-backdrop').querySelector('.modal').classList.toggle('modal-wide', wide);
-  el('modal-cancel').classList.toggle('hidden', !cancel);
-  el('modal-title').textContent = title;
-  el('modal-body').replaceChildren(body);
-  el('modal-error').textContent = '';
-  el('modal-confirm').textContent = confirmLabel;
-  el('modal-backdrop').classList.remove('hidden');
-
-  const confirm = el('modal-confirm');
-  const clone = confirm.cloneNode(true);
-  confirm.replaceWith(clone);
-  clone.addEventListener('click', async () => {
-    clone.disabled = true;
-    try {
-      await onConfirm();
-      closeModal();
-    } catch (error) {
-      el('modal-error').textContent = error.message;
-    } finally {
-      clone.disabled = false;
-    }
-  });
-
-  const firstInput = body.querySelector('input, select, textarea');
-  if (firstInput) setTimeout(() => firstInput.focus(), 40);
-}
-
-function closeModal() {
-  el('modal-backdrop').classList.add('hidden');
-  el('modal-body').replaceChildren();
-}
-
-async function openNodeDialog(nodeId = null, defaultType = null) {
-  const isNew = !nodeId;
-  const existing = isNew ? null : state.nodesById.get(nodeId) || (await api.node(nodeId));
-  const wrapper = h('div');
-
-  const types = Object.values(state.ontology.node_types).filter((t) => !t.abstract);
-  types.sort((a, b) => a.category.localeCompare(b.category) || a.label.localeCompare(b.label));
-
-  const typeSelect = h('select', { id: 'node-type' });
-  for (const spec of types) {
-    typeSelect.append(h('option', {
-      value: spec.name,
-      text: `${spec.category} — ${spec.label}`,
-      selected: existing ? existing.type === spec.name : spec.name === defaultType,
-    }));
-  }
-
-  const typeField = h('div', { class: 'form-field' }, [
-    h('label', { for: 'node-type', text: 'Element type' }),
-    typeSelect,
-    h('div', { class: 'help', id: 'type-help' }),
-  ]);
-  wrapper.append(typeField);
-
-  const formHost = h('div');
-  wrapper.append(formHost);
-
-  const renderForm = () => {
-    const spec = state.ontology.node_types[typeSelect.value];
-    el('modal-body').querySelector('#type-help').textContent = spec.description || '';
-    formHost.replaceChildren(buildPropertyForm(spec, existing ? existing.properties : {}));
-  };
-  typeSelect.addEventListener('change', renderForm);
-
-  openModal(isNew ? 'New element' : `Edit ${existing.label}`, wrapper, async () => {
-    const spec = state.ontology.node_types[typeSelect.value];
-    const form = formHost.querySelector('form');
-    const properties = readPropertyForm(form, spec);
-    if (isNew) {
-      const created = await api.createNode({ type: typeSelect.value, properties });
-      await applyChange({ node: created });
-      if (state.view === 'graph') await selectNode(created.id);
-      else await switchView(state.view);
-      toast(`Created ${spec.label} "${created.properties.name || created.id}"`, 'success');
-    } else {
-      const retyped = typeSelect.value !== existing.type;
-      const updated = await api.updateNode(nodeId, { type: typeSelect.value, properties });
-      await applyChange({ node: updated }, retyped ? 2 : 1);
-      if (state.view === 'graph') await selectNode(nodeId);
-      else await switchView(state.view);
-      toast('Element updated', 'success');
-    }
-  });
-  renderForm();
-}
-
-async function openEdgeDialog(sourceId = null) {
-  const wrapper = h('div');
-  const nodes = state.graph.nodes;
-
-  const sourceSelect = elementSelect('edge-source', nodes, sourceId);
-  const targetSelect = elementSelect('edge-target', nodes, null);
-  const relationSelect = h('select', { id: 'edge-type' });
-  const relationHelp = h('div', { class: 'help' });
-  const propertyHost = h('div');
-
-  wrapper.append(
-    h('div', { class: 'form-field' }, [h('label', { for: 'edge-source', text: 'From' }), sourceSelect]),
-    h('div', { class: 'form-field' }, [h('label', { for: 'edge-type', text: 'Relation' }), relationSelect, relationHelp]),
-    h('div', { class: 'form-field' }, [h('label', { for: 'edge-target', text: 'To' }), targetSelect]),
-    propertyHost,
-  );
-
-  // Only relations the ontology permits between the chosen endpoints are offered.
-  const refreshRelations = async () => {
-    const sourceNode = state.nodesById.get(sourceSelect.value);
-    if (!sourceNode) return;
-    const result = await api.allowedEdges({ source_type: sourceNode.type });
-    relationSelect.replaceChildren();
-    for (const spec of result.edge_types) {
-      relationSelect.append(h('option', { value: spec.name, text: `${spec.label} → ${spec.range.join('/') || 'any'}` }));
-    }
-    refreshTargets();
-  };
-
-  const refreshTargets = () => {
-    const spec = state.ontology.edge_types[relationSelect.value];
-    relationHelp.textContent = spec?.description || '';
-    const allowed = new Set(spec?.range || []);
-    const candidates = allowed.size
-      ? nodes.filter((n) => allowed.has(n.type) || isSubtype(n.type, allowed))
-      : nodes;
-    const current = targetSelect.value;
-    targetSelect.replaceChildren(...optionsFor(candidates));
-    if (candidates.some((n) => n.id === current)) targetSelect.value = current;
-
-    const propertySpec = spec ? { properties: spec.properties } : { properties: {} };
-    propertyHost.replaceChildren(
-      Object.keys(propertySpec.properties).length
-        ? buildPropertyForm(propertySpec, {})
-        : h('div', { class: 'help', text: 'This relation carries no properties of its own.' }),
-    );
-  };
-
-  sourceSelect.addEventListener('change', refreshRelations);
-  relationSelect.addEventListener('change', refreshTargets);
-
-  openModal('New relation', wrapper, async () => {
-    const spec = state.ontology.edge_types[relationSelect.value];
-    const form = propertyHost.querySelector('form');
-    const properties = form ? readPropertyForm(form, { properties: spec.properties }) : {};
-    const created = await api.createEdge({
-      type: relationSelect.value,
-      source: sourceSelect.value,
-      target: targetSelect.value,
-      properties,
-    });
-    await applyChange({ edge: created });
-    if (state.view === 'graph') await selectNode(sourceSelect.value);
-    else await switchView(state.view);
-    toast('Relation created', 'success');
-  }, { confirmLabel: 'Create' });
-
-  await refreshRelations();
-}
-
-function isSubtype(typeName, allowed) {
-  let current = typeName;
-  const seen = new Set();
-  while (current && !seen.has(current)) {
-    if (allowed.has(current)) return true;
-    seen.add(current);
-    current = state.ontology.node_types[current]?.extends;
-  }
-  return false;
-}
-
-function optionsFor(nodes) {
-  return [...nodes]
-    .sort((a, b) => a.type.localeCompare(b.type) || a.label.localeCompare(b.label))
-    .map((node) => h('option', { value: node.id, text: `${node.label} · ${node.type}` }));
-}
-
-function elementSelect(id, nodes, selected) {
-  const select = h('select', { id }, optionsFor(nodes));
-  if (selected) select.value = selected;
-  return select;
-}
-
-/** Choose a format and either preview the report or download it. */
-function openReportDialog(nodeId) {
-  const node = state.nodesById.get(nodeId);
-  const formats = [
-    ['html', 'Web page', 'Self-contained and styled for printing — the one to put in a review pack.'],
-    ['md', 'Markdown', 'Plain text to paste into a minute, a wiki or a merge request.'],
-    ['json', 'JSON', 'The same content as data, for a downstream script.'],
-  ];
-
-  const body = h('div');
-  body.append(h('p', { class: 'muted', style: 'margin-top:0;font-size:12.5px;line-height:1.6' }, [
-    `Everything the inspector shows for "${node?.label || nodeId}": properties, traceability grouped by `
-    + 'question, the gaps the ontology expects to be filled, impact and provenance.',
-  ]));
-
-  for (const [value, label, help] of formats) {
-    body.append(h('div', { class: 'form-field' }, [
-      h('label', { class: 'inline' }, [
-        h('input', { type: 'radio', name: 'report-format', value, checked: value === 'html' }),
-        h('span', {}, [h('strong', { text: label })]),
-      ]),
-      h('div', { class: 'help', style: 'margin-left:24px', text: help }),
-    ]));
-  }
-
-  body.append(h('div', { class: 'form-field' }, [
-    h('label', { for: 'report-depth', text: 'Impact depth' }),
-    h('input', { type: 'number', id: 'report-depth', name: 'report-depth', value: '2', min: '1', max: '6' }),
-    h('div', { class: 'help', text: 'How many hops of upstream and downstream elements to list.' }),
-  ]));
-
-  const chosen = () => body.querySelector('input[name="report-format"]:checked').value;
-  const depth = () => body.querySelector('#report-depth').value || '2';
-  const url = (download) =>
-    `/api/nodes/${encodeURIComponent(nodeId)}/report?format=${chosen()}&depth=${depth()}`
-    + (download ? '&download=1' : '');
-
-  // Secondary action lives in the body: openModal owns the footer, and anything
-  // appended there would survive into the next dialog.
-  body.append(h('div', { style: 'margin-top:4px' }, [
+  const line = (label, children) => [h('span', { class: 'field-label', text: label }), h('div', { class: 'chip-row' }, children)];
+  el('map-filter-body').replaceChildren(
+    ...line('Find', [find]),
+    ...line('Show', typesByLane(state.ontology).flatMap(({ types }) => types).filter((t) => present.has(t.name))
+      .map((t) => chip(`${plural(t.label)} ${present.get(t.name)}`, filter.types, t.name))),
+    ...line('Links about', questions.map((q) => chip(q, filter.questions, q))),
+    ...line('Only links that say', [h('select', {
+      id: 'map-relation', onChange: (event) => { filter.relation = event.target.value; drawMap(); },
+    }, [h('option', { value: '', text: 'anything' }), ...relations.map((r) => h('option', { value: r.name, text: r.label, selected: r.name === filter.relation }))])]),
+    ...line('Weight', WEIGHTS.map((w) => chip(w, filter.weights, w, `weight-${w}`))),
+    h('span'),
     h('button', {
-      class: 'btn',
-      type: 'button',
-      text: 'Open preview in a new tab',
-      onClick: () => download(url(false), { newTab: true }).catch((error) => toast(error.message, 'error')),
+      class: 'btn btn-small', id: 'map-filter-reset', text: 'Show everything', disabled: !hidden,
+      onClick: () => { Object.assign(filter, { text: '', types: new Set(), questions: new Set(), weights: new Set(), relation: '' }); drawMap(); },
     }),
-  ]));
-
-  openModal(`Report — ${node?.label || nodeId}`, body, async () => {
-    // Fetched with the token header, then saved under the server's filename.
-    await download(url(true));
-    toast('Report downloaded', 'success');
-  }, { confirmLabel: 'Download' });
+  );
+  if (typing) { find.focus(); find.setSelectionRange(find.value.length, find.value.length); }
 }
 
-async function deleteNode(id) {
-  const node = state.nodesById.get(id);
-  const body = h('div', {}, [
-    h('p', { text: `Delete "${node?.label || id}"?` }),
-    h('p', { class: 'help', text: 'Every relation touching this element is removed with it. This cannot be undone from the interface, though a versioned backend keeps the previous revision.' }),
-  ]);
-  openModal('Delete element', body, async () => {
-    const result = await api.deleteNode(id);
-    await applyChange({ deletedNode: result.deleted_node, deletedEdges: result.deleted_edges });
-    if (state.view === 'graph') await selectNode(null);
-    else await switchView(state.view);
-    toast(`Deleted element and ${result.deleted_edges.length} relation(s)`, 'success');
-  }, { confirmLabel: 'Delete' });
-}
-
-async function deleteEdge(edgeId) {
-  try {
-    const result = await api.deleteEdge(edgeId);
-    await applyChange({ deletedEdges: [result.deleted_edge] });
-    if (state.selectedId) await selectNode(state.selectedId);
-    if (state.view !== 'graph') await switchView(state.view);
-    toast('Relation removed', 'success');
-  } catch (error) {
-    toast(error.message, 'error');
+/** Everything about an element, lower-cased, for searching. Built on first use after a change. */
+function searchTextOf(node) {
+  if (!state.searchText) state.searchText = new Map();
+  let text = state.searchText.get(node.id);
+  if (text === undefined) {
+    text = `${node.id} ${node.label} ${Object.values(node.properties || {}).join(' ')}`.toLowerCase();
+    state.searchText.set(node.id, text);
   }
+  return text;
 }
 
-/** Callback object handed to a board page: create/edit/delete plus jump-to-graph. */
-function pageActions(typeName) {
-  return {
-    onOpen: openFromPage,
-    onNew: () => openNodeDialog(null, typeName),
-    onEdit: (id) => openNodeDialog(id),
-    onDelete: (id) => deleteNode(id),
-    onLink: (id) => openEdgeDialog(id),
-  };
-}
-
-// ------------------------------------------------------------------- chrome
-function wireChrome() {
-  el('tabs').addEventListener('click', (event) => {
-    const button = event.target.closest('.tab');
-    if (!button) return;
-    switchView(button.dataset.view);
-  });
-
-  el('btn-admin').addEventListener('click', (event) => {
-    event.stopPropagation();
-    const menu = el('admin-menu');
-    const opening = menu.classList.contains('hidden');
-    menu.classList.toggle('hidden', !opening);
-    el('btn-admin').setAttribute('aria-expanded', String(opening));
-  });
-  el('admin-menu').addEventListener('click', (event) => {
-    const item = event.target.closest('.menu-item');
-    if (item) switchView(item.dataset.view);
-  });
-  document.addEventListener('click', (event) => {
-    if (!event.target.closest('.menu-wrap')) closeAdminMenu();
-  });
-
-  el('search').addEventListener('input', (event) => {
-    state.search = event.target.value;
-    applyFilters();
-  });
-
-  el('focus-mode').addEventListener('change', (event) => {
-    graphView.focusMode = event.target.checked;
-    graphView._draw();
-  });
-  el('focus-depth').addEventListener('input', (event) => {
-    graphView.focusDepth = Number(event.target.value);
-    el('focus-depth-value').value = event.target.value;
-    graphView._draw();
-  });
-  el('show-labels').addEventListener('change', (event) => graphView.setShowLabels(event.target.checked));
-
-  el('btn-new-node').addEventListener('click', () => openNodeDialog());
-  el('btn-new-edge').addEventListener('click', () => openEdgeDialog(state.selectedId));
-  el('btn-relayout').addEventListener('click', () => { graphView.relayout(); });
-  el('zoom-in').addEventListener('click', () => graphView.zoom(1.2));
-  el('zoom-out').addEventListener('click', () => graphView.zoom(1 / 1.2));
-  el('zoom-fit').addEventListener('click', () => graphView.fit());
-
-  el('btn-save').addEventListener('click', save);
-  el('btn-projects').addEventListener('click', openProjectsDialog);
-  el('btn-theme').addEventListener('click', toggleTheme);
-  el('modal-close').addEventListener('click', closeModal);
-  el('modal-cancel').addEventListener('click', closeModal);
-  el('modal-backdrop').addEventListener('click', (event) => {
-    if (event.target === el('modal-backdrop')) closeModal();
-  });
-
-  for (const button of document.querySelectorAll('[data-toggle-all]')) {
-    button.addEventListener('click', () => {
-      const kind = button.dataset.toggleAll;
-      const set = { node: state.hiddenNodeTypes, edge: state.hiddenEdgeTypes, weight: state.hiddenWeights }[kind];
-      set.clear();
-      buildFilters();
-      applyFilters();
-    });
-  }
-
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') closeModal();
-    if (event.target.matches('input, textarea, select')) return;
-    if (event.key === '/') { event.preventDefault(); el('search').focus(); }
-    if (event.key === 'n') openNodeDialog();
-    if (event.key === 'l') openEdgeDialog(state.selectedId);
-    if (event.key === 'f') graphView.fit();
-    if (event.key === 'r' && state.selectedId) openReportDialog(state.selectedId);
-    if ((event.key === 's') && (event.metaKey || event.ctrlKey)) { event.preventDefault(); save(); }
-  });
-}
-
-function closeAdminMenu() {
-  el('admin-menu').classList.add('hidden');
-  el('btn-admin').setAttribute('aria-expanded', 'false');
-}
-
-async function switchView(view) {
-  state.view = view;
-  // Ontology/System/Settings live in the gear menu, so some views have no tab
-  // in the bar: nothing is highlighted for those, and the menu marks its own.
-  for (const tab of document.querySelectorAll('.tab')) tab.classList.toggle('active', tab.dataset.view === view);
-  for (const item of document.querySelectorAll('.menu-item')) item.classList.toggle('active', item.dataset.view === view);
-  for (const section of document.querySelectorAll('.view')) {
-    section.classList.toggle('active', section.id === `view-${view}`);
-  }
-  closeAdminMenu();
-  try {
-    if (view === 'overview') {
-      const report = await api.kpi('report');
-      renderOverview(el('overview-body'), report, topRisks(state.graph.nodes, state.ontology), {
-        onOpen: openFromPage,
-      });
-    } else if (view === 'milestones') {
-      const data = await api.kpi('milestone_load');
-      renderMilestones(el('milestones-body'), data.items || [], pageActions('Milestone'));
-    } else if (view === 'people') {
-      const data = await api.kpi('workload');
-      renderWorkload(el('people-body'), data.items || [], pageActions('Person'));
-    } else if (view === 'tools') {
-      const data = await api.kpi('tool_usage');
-      renderTools(el('tools-body'), data.items || [], pageActions('Tool'));
-    } else if (view === 'tree') {
-      renderTree(el('tree-body'), state.graph.nodes, state.ontology, {
-        onNew: () => openNodeDialog(),
-        onOpen: openFromPage,
-        onEdit: (id) => openNodeDialog(id),
-        onDelete: (id) => deleteNode(id),
-        fetchTrace: (id) => api.trace(id, 1),
-      });
-    } else if (view === 'kpi') {
-      renderKpis(el('kpi-body'), await api.kpi('report'), pageActions(null));
-    } else if (view === 'ontology') {
-      renderOntology(el('ontology-body'), state.ontology, {
-        configuration: await api.configuration(),
-        onCustomise: openCustomiseDialog,
-        onNew: (typeName) => openNodeDialog(null, typeName),
-        onReload: async () => {
-          const result = await api.reloadOntology();
-          state.ontology = result.ontology;
-          buildFilters();
-          applyFilters();
-          await switchView('ontology');
-          toast('Ontology reloaded', 'success');
-        },
-      });
-    } else if (view === 'settings') {
-      await showSettings();
-    } else if (view === 'system') {
-      const [health, appKpi, validation] = await Promise.all([api.health(), api.appKpi(), api.validate()]);
-      renderSystem(el('system-body'), { health, appKpi, validation }, {
-        onSave: save,
-        onReloadStorage: async () => {
-          await api.reload();
-          await refreshAll();
-          toast('Reloaded from storage', 'success');
-          switchView('system');
-        },
-      });
-    } else if (view === 'graph') {
-      graphView._resize();
-      // First time the canvas actually has a size: frame the graph.
-      if (!state.graphFitted) {
-        state.graphFitted = true;
-        graphView.fit();
-        setTimeout(() => graphView.fit(), 1400);  // the layout is still settling
-      }
-    }
-  } catch (error) {
-    toast(error.message, 'error');
-  }
-}
-
-async function showSettings(status = '') {
-  const [data, examples] = await Promise.all([api.settings(), api.examples()]);
-  data.examples = examples.examples;
-  renderSettings(el('settings-body'), data, {
-    onSave: async (payload) => {
-      const result = await api.updateSettings(payload);
-      // An API token set here would lock this page out on the next request,
-      // so the browser adopts it immediately.
-      const token = payload.values?.api_token;
-      if (result.changed.includes('api_token') && token && token !== '********') setToken(token);
-      if (result.changed.length) toast(result.saved_to ? 'Settings saved' : 'Settings applied', 'success');
-      return result;
-    },
-    onReload: async (message) => { await refreshAll(); await showSettings(message); },
-    onTestStorage: (payload) => api.testStorage(payload),
-    onOfferReopen: (result) => confirmReopen(result),
-    onLoadExample: (name) => confirmLoadExample(name),
-    onLoadJson: (text, merge, filename) => confirmLoadJson(text, merge, filename),
-  }, status);
-}
-
-/** Switching storage or ontology rebuilds the workspace, which may lose work. */
-function confirmReopen(result) {
-  const fields = result.needs_reopen.join(', ');
-  const body = h('div');
-  body.append(h('p', { text: `Changing ${fields} means re-opening the project against the new settings.` }));
-
-  if (result.unsaved_changes) {
-    body.append(h('p', { class: 'setting-warn' }, [
-      'There are unsaved changes in the current project. Save them first, or they are lost.',
-    ]));
-    body.append(h('div', { style: 'display:flex;gap:8px;margin-top:8px' }, [
-      h('button', {
-        class: 'btn',
-        type: 'button',
-        text: 'Save the current project first',
-        onClick: async () => {
-          try {
-            await api.save('saved before switching storage');
-            toast('Saved', 'success');
-            body.querySelector('.setting-warn').textContent = 'Saved. Safe to re-open now.';
-          } catch (error) {
-            toast(error.message, 'error');
-          }
-        },
-      }),
-    ]));
-  } else {
-    body.append(h('p', { class: 'setting-help', text: 'Nothing is unsaved, so this is safe.' }));
-  }
-
-  openModal('Re-open the project?', body, async () => {
-    const outcome = await api.reopenWorkspace(result.unsaved_changes);
-    toast(`Opened ${outcome.storage.scheme}:${outcome.storage.target} — ${outcome.graph.nodes} elements`, 'success');
-    await refreshAll();
-    await selectNode(null);
-    await showSettings();
-  }, { confirmLabel: 'Re-open' });
-}
-
-/** Loading an example replaces the whole current graph, so confirm first if there's unsaved work. */
-async function confirmLoadExample(name) {
-  const proceed = async () => {
-    const result = await api.loadExample(name);
-    toast(`Loaded example: ${result.nodes} elements, ${result.edges} relations`, 'success');
-    await refreshAll();
-    await selectNode(null);
-    await switchView('graph');
-  };
-
-  if (!state.dirty) {
-    await proceed();
-    return;
-  }
-
-  const body = h('div', {}, [
-    h('p', { text: 'This replaces everything in the current project.' }),
-    h('p', { class: 'setting-warn', text: 'There are unsaved changes that will be lost.' }),
-  ]);
-  openModal('Load example?', body, proceed, { confirmLabel: 'Load, discard changes' });
-}
-
-/** Load a JSON graph file the user picked in Settings. */
-async function confirmLoadJson(text, merge, filename) {
-  let document;
-  try {
-    document = JSON.parse(text);
-  } catch (error) {
-    toast(`${filename} is not valid JSON: ${error.message}`, 'error');
-    return;
-  }
-
-  const proceed = async () => {
-    try {
-      const result = await api.importDocument(document, merge);
-      toast(`Loaded ${filename}: ${result.nodes} elements, ${result.edges} relations`, 'success');
-      await refreshAll();
-      await selectNode(null);
-      await switchView('graph');
-    } catch (error) {
-      toast(error.message, 'error');
-    }
-  };
-
-  // Merging keeps what is already there, so only a replace needs the warning.
-  if (merge || !state.dirty) {
-    await proceed();
-    return;
-  }
-
-  const body = h('div', {}, [
-    h('p', { text: `Loading ${filename} replaces everything in the current project.` }),
-    h('p', { class: 'setting-warn', text: 'There are unsaved changes that will be lost.' }),
-  ]);
-  openModal('Load project file?', body, proceed, { confirmLabel: 'Load, discard changes' });
-}
-
-async function openFromPage(id) {
-  await switchView('graph');
-  await selectNode(id);
-  graphView.centreOn(id);
-}
-
-// ----------------------------------------------------------------- projects
-// A project is one storage target with a profile: the element types and
-// relations it uses. Creating, opening and customising all end the same way --
-// the ontology the page works from changes, so everything is re-read.
-
-async function afterProjectChange(message) {
-  state.ontology = await api.ontology();
-  state.hiddenNodeTypes.clear();
-  state.hiddenEdgeTypes.clear();
-  await refreshAll();
-  await selectNode(null);
-  state.graphFitted = false;
-  await switchView(state.view === 'ontology' ? 'ontology' : 'overview');
-  toast(message, 'success');
-}
-
-async function openProjectsDialog() {
-  let listing;
-  try {
-    listing = await api.projects();
-  } catch (error) {
-    toast(error.message, 'error');
-    return;
-  }
-  const list = h('div', { class: 'project-list' });
-  for (const project of listing.projects) {
-    const preset = project.preset ? project.preset.charAt(0).toUpperCase() + project.preset.slice(1) : '';
-    const detail = project.error
-      ? `Cannot be read: ${project.error}`
-      : [project.programme, `${project.elements} elements`, `${preset} configuration`].filter(Boolean).join(' · ');
-    list.append(h('div', { class: `project-row${project.current ? ' current' : ''}` }, [
-      h('div', { class: 'project-row-main' }, [
-        h('strong', { text: project.name }),
-        h('div', { class: 'muted', text: detail }),
-        h('div', { class: 'mono faint', text: project.storage }),
-      ]),
-      project.current
-        ? h('span', { class: 'pill', text: 'open' })
-        : h('button', {
-          class: 'btn',
-          text: 'Open',
-          disabled: Boolean(project.error),
-          onClick: () => confirmOpenProject(project),
-        }),
-    ]));
-  }
-  const body = h('div', {}, [
-    h('div', { class: 'projects-head' }, [
-      h('p', { class: 'help', text: `Projects are kept in ${listing.projects_dir}. Each has its own element types and relations.` }),
-      // In the body, not the footer: the footer button closes the dialog once
-      // its action is done, which would close the New project dialog with it.
-      h('button', { class: 'btn btn-primary', id: 'btn-new-project', text: '+ New project', onClick: openNewProjectDialog }),
-    ]),
-    list,
-  ]);
-  openModal('Projects', body, async () => {}, { confirmLabel: 'Close', wide: true, cancel: false });
-}
-
-async function confirmOpenProject(project) {
-  const proceed = async () => {
-    await api.openProject(project.storage, state.dirty);
-    await afterProjectChange(`Opened ${project.name}`);
-  };
-  if (!state.dirty) {
-    try {
-      await proceed();
-      closeModal();
-    } catch (error) {
-      el('modal-error').textContent = error.message;
-    }
-    return;
-  }
-  const body = h('div', {}, [
-    h('p', { text: `Open ${project.name}?` }),
-    h('p', { class: 'setting-warn', text: 'The project you are in has unsaved changes. Opening another discards them — press Save first to keep them.' }),
-  ]);
-  openModal('Open project?', body, proceed, { confirmLabel: 'Open, discard changes' });
-}
-
-async function openNewProjectDialog() {
-  const config = await api.configuration();
-  // A new project starts Light: easy to grow, and one click from Full.
-  const light = config.presets.find((p) => p.name === 'light');
-  const picker = buildTypePicker(config, { initial: light ? { ...light, preset: 'light' } : undefined });
-
-  const field = (name, label, attributes = {}) => h('div', { class: `form-field${attributes.required ? ' required' : ''}` }, [
-    h('label', { for: `np-${name}`, text: label }),
-    attributes.textarea
-      ? h('textarea', { id: `np-${name}`, name, rows: 2 })
-      : h('input', { id: `np-${name}`, name, type: 'text', required: attributes.required, placeholder: attributes.placeholder || '' }),
-  ]);
-  const format = h('select', { id: 'np-format', name: 'format' }, [
-    h('option', { value: 'json', text: 'JSON file — simplest, easy to diff and back up' }),
-    h('option', { value: 'sqlite', text: 'SQLite database — better for large projects' }),
-  ]);
-  const body = h('div', { class: 'new-project' }, [
-    h('div', { class: 'form-group-title', text: 'Project' }),
-    h('div', { class: 'np-grid' }, [
-      field('name', 'Name', { required: true, placeholder: 'e.g. Cabin retrofit, phase B' }),
-      field('programme', 'Programme'),
-      field('phase', 'Phase', { placeholder: 'e.g. B' }),
-      field('chief_engineer', 'Chief engineer'),
-    ]),
-    field('description', 'Description', { textarea: true }),
-    h('div', { class: 'form-field' }, [h('label', { for: 'np-format', text: 'Stored as' }), format]),
-    h('div', { class: 'form-group-title', text: 'Configuration — which element types and relations this project uses' }),
-    picker.element,
-    state.dirty
-      ? h('p', { class: 'setting-warn', text: 'The project you are in has unsaved changes. Creating a new project opens it and discards them — press Save first to keep them.' })
-      : null,
-  ]);
-
-  openModal('New project', body, async () => {
-    const value = (name) => body.querySelector(`[name="${name}"]`).value.trim();
-    if (!value('name')) throw new Error('Give the project a name');
-    const result = await api.createProject({
-      name: value('name'),
-      programme: value('programme'),
-      phase: value('phase'),
-      chief_engineer: value('chief_engineer'),
-      description: value('description'),
-      format: format.value,
-      ...picker.value(),
-      open: true,
-      force: state.dirty,
-    });
-    await afterProjectChange(`Created and opened ${result.created.name}`);
-  }, { confirmLabel: 'Create project', wide: true });
-}
-
-async function openCustomiseDialog() {
-  const config = await api.configuration();
-  const picker = buildTypePicker(config, {
-    initial: { ...config.active, preset: config.profile?.preset || 'full' },
-    lockInUse: true,
-  });
-  const body = h('div', {}, [
-    h('p', { class: 'help', text: 'Choose the element types and relations this project uses. Anything that already has elements stays on — delete or retype those elements first to switch it off.' }),
-    picker.element,
-  ]);
-  openModal('Customise this project', body, async () => {
-    await api.setConfiguration(picker.value());
-    await afterProjectChange('Project configuration updated');
-  }, { confirmLabel: 'Apply', wide: true });
-}
-
-async function refreshAll() {
-  await refreshGraph();
-  await refreshHeader();
-  buildFilters();
-}
-
-// --------------------------------------------------------- incremental sync
-// After a single add, edit or delete the server has already said exactly what
-// changed, so the local copy is patched instead of re-downloading the whole
-// graph (thousands of elements) after every click. The header refresh that
-// follows reports the server's revision: if it is not the one this change
-// should have produced -- another tab or user wrote in between -- fall back to
-// a full refetch, so the patch can never leave the page out of step.
+// ------------------------------------------------------------- making changes
+// After a single change the server has already said exactly what it did, so the
+// local copy is patched instead of re-downloading the whole graph. The header
+// refresh that follows reports the server's revision: if it is not the one this
+// change should have produced -- another tab or person wrote in between -- the
+// graph is fetched again, so the page can never fall out of step.
 
 /** Mirrors Node.label on the server: the first non-empty naming property. */
 function labelOf(properties, id) {
@@ -1065,12 +478,9 @@ function upsert(list, item) {
   if (index >= 0) list[index] = item; else list.push(item);
 }
 
-/**
- * Apply one write's result locally. ``bumps`` is how many revisions the write
- * advanced the server by (an edit that also changes type is two).
- */
-async function applyChange({ node, edge, deletedNode, deletedEdges = [] }, bumps = 1) {
-  const expected = (state.graph.revision ?? 0) + bumps;
+/** Apply one change's result to the local copy, then redraw where we are. */
+async function applyChange({ node, edge, deletedNode, deletedEdges = [] }) {
+  const expected = (state.graph.revision ?? 0) + 1;
   if (node) upsert(state.graph.nodes, nodeBrief(node));
   if (edge) upsert(state.graph.edges, edgeBrief(edge));
   if (deletedNode) state.graph.nodes = state.graph.nodes.filter((n) => n.id !== deletedNode);
@@ -1079,22 +489,779 @@ async function applyChange({ node, edge, deletedNode, deletedEdges = [] }, bumps
     state.graph.edges = state.graph.edges.filter((e) => !gone.has(e.id));
   }
   state.graph.revision = expected;
-  state.nodesById = new Map(state.graph.nodes.map((n) => [n.id, n]));
+  indexGraph();
+  withdrawUndoOffers();
+  await Promise.all([refreshHeader(), refreshGaps()]);
+  if (state.serverRevision !== expected) await refreshGraph();
+  if (state.selectedId && !state.nodesById.has(state.selectedId)) state.selectedId = null;
+  writeAddress('replace');
+  await render();
+}
 
-  await refreshHeader();
-  if (state.serverRevision !== expected) {
-    await refreshGraph();  // someone else changed the graph too: take the server's copy
-  } else {
-    applyFilters();
+/** Say what happened and offer to take it back. */
+function changed(message, change) {
+  toast(message, 'success', change ? { label: 'Undo', change, onClick: () => stepHistory('undo', change) } : null);
+}
+
+async function stepHistory(direction, change = null) {
+  try {
+    const result = await api[direction](change);
+    withdrawUndoOffers();
+    await refreshAll();
+    if (state.selectedId && !state.nodesById.has(state.selectedId)) state.selectedId = null;
+    writeAddress('replace');
+    await render();
+    toast(`${direction === 'undo' ? 'Undone' : 'Done again'}: ${result.change.label}`, 'success');
+  } catch (error) {
+    toast(error.message, 'error');
+    await refreshHeader();
   }
-  buildFilters();
+}
+
+function showHistory() {
+  for (const [name, word] of [['undo', 'Undo'], ['redo', 'Redo']]) {
+    const next = state.history[name];
+    const button = el(`btn-${name}`);
+    button.disabled = !next;
+    button.title = next ? `${word}: ${next.label}` : `Nothing to ${name}`;
+  }
+  withdrawUndoOffers(state.history.undo?.id);
+}
+
+/** Says whether it worked, so the list can give the name back when it did not. */
+async function quickAdd(type, name) {
+  try {
+    const created = await api.createNode({ type, properties: { name } });
+    Object.assign(listState(type), { text: '', gapsOnly: false, mustShow: created.id });
+    state.justAdded = created.id;
+    await applyChange({ node: created });
+    return true;
+  } catch (error) {
+    toast(error.message, 'error');
+    return false;
+  }
+}
+
+/** Change one value in place. A refused change puts the old value back on screen. */
+async function setValue(id, property, value) {
+  try {
+    const node = await api.updateNode(id, { properties: { [property]: value } });
+    await applyChange({ node });
+  } catch (error) {
+    toast(error.message, 'error');
+    await render();
+  }
+}
+
+/**
+ * The form for a new element or an existing one.
+ * @param options {id} to edit, or {type, values} for a new one (no type: it is asked for)
+ */
+function openElementForm({ id = null, type = null, values = {} } = {}) {
+  const existing = id ? state.nodesById.get(id) : null;
+  const types = typesByLane(state.ontology);
+  const typeSelect = h('select', { id: 'node-type' }, types.map(({ lane, types: members }) => h('optgroup', { label: lane },
+    members.map((t) => h('option', { value: t.name, text: t.label, selected: t.name === (existing?.type || type) })))));
+  const typeHelp = h('div', { class: 'help' });
+  const typeField = h('div', { class: 'form-field' }, [h('label', { for: 'node-type', text: 'Type' }), typeSelect, typeHelp]);
+  const host = h('div');
+  // Asked first only when it is not known yet; otherwise it is a rare change, kept with the other fields.
+  const askType = !existing && !type;
+  const spec = () => state.ontology.node_types[typeSelect.value];
+
+  const draw = () => {
+    const form = host.querySelector('form');
+    const kept = form ? readPropertyForm(form, state.ontology.node_types[form.dataset.type]) : (existing?.properties || values);
+    const next = buildPropertyForm(spec(), kept, {
+      essentials: essentialFields(spec(), keyProperty(state.ontology, spec())?.name),
+      extra: askType ? null : typeField,
+      fresh: !existing,
+    });
+    next.dataset.type = spec().name;
+    typeHelp.textContent = spec().description || '';
+    host.replaceChildren(next);
+  };
+  typeSelect.addEventListener('change', () => { draw(); if (!askType) host.querySelector('.more-fields')?.setAttribute('open', ''); });
+  draw();
+
+  openModal(existing ? `Edit ${existing.label}` : askType ? 'New element' : `New ${inSentence(spec().label)}`, h('div', {}, [askType ? typeField : null, host]), async () => {
+    const properties = readPropertyForm(host.querySelector('form'), spec());
+    const name = spec().properties?.name;
+    if (name?.required && !properties.name) throw new Error('Give it a name');
+    if (existing) {
+      const node = await api.updateNode(id, { type: typeSelect.value, properties });
+      closeModal();
+      await applyChange({ node });
+      changed(`Saved ${node.properties.name || node.id}`, node.change);
+      return;
+    }
+    const node = await api.createNode({ type: typeSelect.value, properties });
+    if (type) listState(type).draft = '';
+    closeModal();
+    await applyChange({ node });
+    await openElement(node.id);
+    changed(`Added ${node.properties.name || node.id}`, node.change);
+  }, { confirmLabel: existing ? 'Save' : 'Add', focus: askType ? typeSelect : host.querySelector('[name="prop-name"]') });
+}
+
+/** Add a link, or change one. See links.js for what ``start`` may hold. */
+function openLink(start) {
+  const { ontology, nodesById } = state;
+  const dialog = buildLinkDialog({ ontology, nodes: state.graph.nodes, edges: state.graph.edges, nodesById }, start);
+  openModal(dialog.title, dialog.element, async () => {
+    const wanted = dialog.submit();
+    if (!wanted) return;
+    if (wanted.kind === 'create-node') {
+      const node = await api.createNode(wanted.body);
+      closeModal();
+      await applyChange({ node, edge: node.link });
+      changed(`Added ${node.properties.name} and linked it`, node.change);
+      return;
+    }
+    const edge = wanted.kind === 'create' ? await api.createEdge(wanted.body) : await api.updateEdge(wanted.id, wanted.body);
+    closeModal();
+    await applyChange({ edge });
+    const [a, b] = [edge.source, edge.target].map((end) => nodesById.get(end)?.label);
+    changed(`${a} ${ontology.edge_types[edge.type].label} ${b}`, edge.change);
+  }, { confirmLabel: dialog.confirmLabel, focus: dialog.focus });
+}
+
+async function deleteNode(id) {
+  const label = state.nodesById.get(id)?.label || id;
+  try {
+    const result = await api.deleteNode(id);
+    const links = result.deleted_edges.length;
+    await applyChange({ deletedNode: result.deleted_node, deletedEdges: result.deleted_edges });
+    changed(`Deleted ${label}${links ? ` and its ${countOf(links, 'link')}` : ''}`, result.change);
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+async function deleteEdge(edgeId) {
+  try {
+    const result = await api.deleteEdge(edgeId);
+    await applyChange({ deletedEdges: [result.deleted_edge] });
+    changed('Link removed', result.change);
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+/** Choose a format and either preview the report or download it. */
+function openReportDialog(nodeId) {
+  const node = state.nodesById.get(nodeId);
+  const formats = [
+    ['html', 'Web page', 'Self-contained and styled for printing — the one to put in a review pack.'],
+    ['md', 'Markdown', 'Plain text to paste into a minute, a wiki or a merge request.'],
+    ['json', 'JSON', 'The same content as data, for a downstream script.'],
+  ];
+
+  const body = h('div');
+  body.append(h('p', { class: 'muted', style: 'margin-top:0;font-size:12.5px;line-height:1.6' }, [
+    `Everything recorded about “${node?.label || nodeId}”: its details, its links grouped by question, `
+    + 'what is missing, what depends on it, and its history.',
+  ]));
+
+  for (const [value, label, help] of formats) {
+    body.append(h('div', { class: 'form-field' }, [
+      h('label', { class: 'inline' }, [
+        h('input', { type: 'radio', name: 'report-format', value, checked: value === 'html' }),
+        h('span', {}, [h('strong', { text: label })]),
+      ]),
+      h('div', { class: 'help', style: 'margin-left:24px', text: help }),
+    ]));
+  }
+
+  body.append(h('div', { class: 'form-field' }, [
+    h('label', { for: 'report-depth', text: 'How far to follow links' }),
+    h('input', { type: 'number', id: 'report-depth', name: 'report-depth', value: '2', min: '1', max: '6' }),
+    h('div', { class: 'help', text: 'Steps in each direction. 2 lists what it links to, and what those link to.' }),
+  ]));
+
+  const chosen = () => body.querySelector('input[name="report-format"]:checked').value;
+  const depth = () => body.querySelector('#report-depth').value || '2';
+  const url = (download) =>
+    `/api/nodes/${encodeURIComponent(nodeId)}/report?format=${chosen()}&depth=${depth()}`
+    + (download ? '&download=1' : '');
+
+  // Secondary action lives in the body: openModal owns the footer, and anything
+  // appended there would survive into the next dialog.
+  body.append(h('div', { style: 'margin-top:4px' }, [
+    h('button', {
+      class: 'btn',
+      type: 'button',
+      text: 'Open preview in a new tab',
+      onClick: () => download(url(false), { newTab: true }).catch((error) => toast(error.message, 'error')),
+    }),
+  ]));
+
+  openModal(`Report — ${node?.label || nodeId}`, body, async () => {
+    // Fetched with the token header, then saved under the server's filename.
+    await download(url(true));
+    toast('Report downloaded', 'success');
+  }, { confirmLabel: 'Download' });
+}
+
+// ------------------------------------------------------------ home, reports
+async function showHome() {
+  const report = await api.kpi('report');
+  const counts = new Map();
+  for (const node of state.graph.nodes) counts.set(node.type, (counts.get(node.type) || 0) + 1);
+  const hideKey = `setm.steps-hidden.${state.project?.id}`;
+  renderOverview(el('home-body'), {
+    report,
+    risks: topRisks(state.graph.nodes, state.ontology),
+    steps: nextSteps({ ontology: state.ontology, counts, rules: state.gaps.rules, report }),
+    showSteps: localStorage.getItem(hideKey) !== '1',
+  }, {
+    onOpen: openElement,
+    onReports: () => go('reports', 'kpi'),
+    onHideSteps: () => { localStorage.setItem(hideKey, '1'); render(); },
+    onStep: async (step) => {
+      Object.assign(listState(step.type), { text: '', gapsOnly: Boolean(step.relation) && !step.done });
+      await go('list', step.type);
+      if (!step.relation) el('quick-add')?.focus();
+    },
+  });
+}
+
+/** What the report pages can do with an element. */
+function pageActions(typeName) {
+  return {
+    onOpen: openElement,
+    onNew: () => openElementForm({ type: typeName }),
+    onEdit: (id) => openElementForm({ id }),
+    onDelete: deleteNode,
+  };
+}
+
+async function showReport(tab) {
+  el('reports-tabs').replaceChildren(tabRow(REPORT_TABS, tab, (name) => go('reports', name)));
+  const body = el('reports-body');
+  const roles = state.ontology.roles || {};
+  if (tab === 'milestones') renderMilestones(body, (await api.kpi('milestone_load')).items || [], pageActions(roles.milestone));
+  else if (tab === 'people') renderWorkload(body, (await api.kpi('workload')).items || [], pageActions(roles.person));
+  else if (tab === 'tools') renderTools(body, (await api.kpi('tool_usage')).items || [], pageActions(roles.tool));
+  else renderKpis(body, await api.kpi('report'), pageActions(null));
+}
+
+async function showSystem() {
+  const [health, appKpi, validation] = await Promise.all([api.health(), api.appKpi(), api.validate()]);
+  renderSystem(el('system-body'), { health, appKpi, validation }, {
+    onSave: save,
+    onReloadStorage: () => withUnsavedCheck('Reload the saved version?', 'This reads the project again as it was last saved.', async () => {
+      await api.reload();
+      await refreshAll();
+      await render();
+      toast('Reloaded the saved version', 'success');
+    }),
+  });
+}
+
+// -------------------------------------------------------- trace and coverage
+const TRACE_TABS = [['connections', 'Connections'], ['coverage', 'Coverage']];
+
+async function showTrace() {
+  const { trace } = state;
+  el('trace-tabs').replaceChildren(tabRow(TRACE_TABS, state.arg, (name) => go('trace', name)));
+  if (state.arg === 'coverage') { await showCoverage(); return; }
+
+  for (const end of ['from', 'to']) if (trace[end] && !state.nodesById.has(trace[end])) trace[end] = null;
+  trace.result = trace.from && trace.to && trace.from !== trace.to
+    ? await api.paths({ source: trace.from, target: trace.to, directed: false, max_depth: 6 }) : null;
+  renderConnections(el('trace-body'), {
+    ontology: state.ontology, nodes: state.graph.nodes, nodesById: state.nodesById, ...trace,
+  }, {
+    onPick: async (which, id) => {
+      Object.assign(trace, { [which]: id, shown: 5 });
+      await render();
+      if (!trace[which === 'from' ? 'to' : 'from']) el(which === 'from' ? 'trace-to' : 'trace-from').focus();
+    },
+    onSwap: () => { Object.assign(trace, { from: trace.to, to: trace.from, shown: 5 }); render(); },
+    onMore: () => { trace.shown = Infinity; render(); },
+    onOpen: openElement,
+  });
+}
+
+async function showCoverage() {
+  const { trace } = state;
+  // The types it was left on may have been removed from the project since.
+  const known = (name) => (concreteTypes(state.ontology).some((t) => t.name === name) ? name : '');
+  const query = { rows: known(trace.rows), columns: known(trace.columns), relation: trace.relation };
+  const grid = await api.coverage(query);
+  const draw = () => renderCoverage(el('trace-body'), { ontology: state.ontology, nodesById: state.nodesById, grid, ...trace }, {
+    onTypes: (rows, columns) => { Object.assign(trace, { rows, columns, relation: '', text: '' }); render(); },
+    onRelation: (relation) => { trace.relation = relation; render(); },
+    // What is shown changes, not what is known: no need to ask the server again.
+    onUncovered: (value) => { trace.uncoveredOnly = value; draw(); },
+    onText: (text) => { trace.text = text; draw(); },
+    onOpen: openElement,
+    onList: (type) => go('list', type),
+    onCell: (row, column, links) => {
+      if (links.length) showLinksBetween(row, column);
+      else openLink({ fromId: row, toId: column, relation: trace.relation || undefined });
+    },
+  });
+  draw();
+}
+
+function showLinksBetween(a, b) {
+  const body = linksBetween({ ontology: state.ontology, edges: state.graph.edges, nodesById: state.nodesById }, a, b, {
+    onEdit: (edge) => openLink({ fromId: a, edge }),
+    onRemove: async (edge) => { closeModal(); await deleteEdge(edge.id); },
+    onOpen: (id) => { closeModal(); openElement(id); },
+  });
+  openModal('How these are linked', body, async () => { closeModal(); openLink({ fromId: a, toId: b }); }, { confirmLabel: 'Add another link' });
+}
+
+// ----------------------------------------------------------------- projects
+// Create, open or load a project. Every path ends the same way -- the project
+// (and its own types) changes, so everything is read again.
+
+async function afterProjectChange(message) {
+  resetWork();
+  await refreshHeader();
+  await loadProject();
+  await go('home');
+  toast(message, 'success');
+}
+
+async function showProjects() {
+  const [listing, examples] = await Promise.all([api.projects(), api.examples()]);
+  renderHome(el('projects-body'), listing, examples.examples, {
+    onCreate: openNewProject,
+    onContinue: () => go('home'),
+    onOpen: confirmOpenProject,
+    onLoadExample: (name) => withUnsavedCheck('Load example?', 'The example opens as a new project.', async (force) => {
+      const result = await api.loadExample(name, force);
+      await afterProjectChange(`Opened ${result.created.name}`);
+    }),
+    onImport: (text, filename) => {
+      let document;
+      try {
+        document = JSON.parse(text);
+      } catch (error) {
+        toast(`${filename} is not valid JSON: ${error.message}`, 'error');
+        return undefined;
+      }
+      const name = document?.project?.name && document.project.name !== 'Untitled project'
+        ? document.project.name : filename.replace(/\.json$/i, '');
+      return withUnsavedCheck('Import project?', `${filename} becomes a new project.`, async (force) => {
+        const result = await api.createProject({ name, document, open: true, force });
+        await afterProjectChange(`Imported ${result.created.name} as a new project`);
+      });
+    },
+  });
+}
+
+/** Run an action that switches project, asking first if unsaved work would be lost. */
+async function withUnsavedCheck(title, text, action) {
+  if (!state.projectOpen || !state.dirty) {
+    try {
+      await action(false);
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+    return;
+  }
+  const body = h('div', {}, [
+    h('p', { text }),
+    h('p', { class: 'setting-warn', text: 'The project you are in has unsaved changes. Continuing discards them — press Save first to keep them.' }),
+  ]);
+  openModal(title, body, () => action(true), { confirmLabel: 'Continue, discard changes' });
+}
+
+function confirmOpenProject(project) {
+  return withUnsavedCheck('Open project?', `Open ${project.name}?`, async (force) => {
+    await api.openProject(project.storage, force);
+    await afterProjectChange(`Opened ${project.name}`);
+  });
+}
+
+async function openNewProject() {
+  const config = await api.catalogue();
+  const form = buildProjectForm(config, {
+    dirty: state.projectOpen && state.dirty,
+    setError: modalError,
+    onCreate: async (payload) => {
+      const result = await api.createProject(payload);
+      closeModal();
+      await afterProjectChange(`Created ${result.created.name}`);
+    },
+  });
+  openModal('New project', form.element, () => form.submit(), { wide: true, confirmLabel: 'Create project' });
+}
+
+function openProjectDetails() {
+  const { project } = state;
+  const fields = [
+    ['name', 'Project name'], ['programme', 'Programme'], ['phase', 'Phase'], ['chief_engineer', 'Chief engineer'],
+  ];
+  const body = h('div', {}, [
+    ...fields.map(([name, label]) => h('div', { class: `form-field${name === 'name' ? ' required' : ''}` }, [
+      h('label', { for: `project-${name}`, text: label }),
+      h('input', { type: 'text', id: `project-${name}`, value: project[name] || '' }),
+    ])),
+    h('div', { class: 'form-field' }, [
+      h('label', { for: 'project-description', text: 'Description' }),
+      h('textarea', { id: 'project-description', rows: 3, text: project.description || '' }),
+    ]),
+  ]);
+  openModal('Project details', body, async () => {
+    const values = Object.fromEntries([...fields.map(([name]) => name), 'description']
+      .map((name) => [name, body.querySelector(`#project-${name}`).value.trim()]));
+    const saved = await api.updateProject(values);
+    closeModal();
+    await applyChange({});
+    changed('Project details saved', saved.change);
+  });
+}
+
+// --------------------------------------------------------------- ontologies
+// The project's own ontology, the master, and copying between them.
+
+async function showOntologies() {
+  const [summary, compare] = await Promise.all([api.ontologies(), api.compareOntologies()]);
+  await renderOntologies(el('types-body'), { summary, compare, project: state.ontology }, {
+    tab: state.ontologyTab,
+    compareShowAll: state.compareShowAll,
+    onTab: (tab) => { state.ontologyTab = tab; showOntologies(); },
+    onCompareShowAll: (value) => { state.compareShowAll = value; showOntologies(); },
+    loadMaster: () => api.masterOntology(),
+    downloadLink,
+    onReloadMaster: async () => {
+      const result = await api.reloadMaster();
+      toast(`Library reloaded (v${result.version})`, 'success');
+      showOntologies();
+    },
+    onAddType: () => editTypeDialog(null),
+    onEditType: (name) => editTypeDialog(name),
+    onAddRelation: () => editRelationDialog(null),
+    onEditRelation: (name) => editRelationDialog(name),
+    onRemove: (kind, name, label) => {
+      const body = h('div', {}, [
+        h('p', { text: `Remove “${label}” from this project's types?` }),
+        h('p', { class: 'help', text: 'Only possible when nothing in the project uses it. The shared library is not affected.' }),
+      ]);
+      openModal('Remove from project', body, async () => {
+        await api.removeProjectType(kind, name);
+        await afterOntologyChange(`Removed ${label}`);
+      }, { confirmLabel: 'Remove' });
+    },
+    onAddFromMaster: addFromMasterDialog,
+    onMerge: mergeDialog,
+  });
+}
+
+/** The project's ontology changed: forms, filters and the map follow. */
+async function afterOntologyChange(message) {
+  state.ontology = await api.ontology();
+  await Promise.all([refreshGraph(), refreshHeader()]);
+  drawNav();
+  await showOntologies();
+  toast(message, 'success');
+}
+
+function editTypeDialog(name) {
+  const existing = name ? state.ontology.node_types[name] : null;
+  const form = elementTypeForm(existing);
+  openModal(existing ? `Edit ${existing.label}` : 'New element type (this project only)', form.element, async () => {
+    const data = form.read();
+    if (!existing && !data.label) throw new Error('Give the element type a name');
+    await (existing ? api.editProjectType('element-types', name, data) : api.addProjectType('element-types', data));
+    await afterOntologyChange(existing ? `Updated ${existing.label}` : `Added element type ${data.label}`);
+  }, { confirmLabel: existing ? 'Save' : 'Add', wide: true });
+}
+
+function editRelationDialog(name) {
+  const existing = name ? state.ontology.edge_types[name] : null;
+  const types = Object.values(state.ontology.node_types).filter((t) => !t.abstract)
+    .sort((a, b) => a.label.localeCompare(b.label)).map((t) => ({ name: t.name, label: t.label }));
+  const form = relationForm(types, existing);
+  openModal(existing ? `Edit ${existing.label}` : 'New relation (this project only)', form.element, async () => {
+    const data = form.read();
+    if (!existing && !data.label) throw new Error('Give the relation a name');
+    await (existing ? api.editProjectType('relations', name, data) : api.addProjectType('relations', data));
+    await afterOntologyChange(existing ? `Updated ${existing.label}` : `Added relation ${data.label}`);
+  }, { confirmLabel: existing ? 'Save' : 'Add', wide: true });
+}
+
+async function addFromMasterDialog() {
+  const compare = await api.compareOntologies();
+  const available = compare.items.filter((i) => i.status === 'master_only' && !i.abstract);
+  if (!available.length) {
+    toast('This project already has everything in the library', 'info');
+    return;
+  }
+  const list = h('div', { class: 'check-columns' });
+  for (const kind of ['element_type', 'relation']) {
+    const items = available.filter((i) => i.kind === kind).sort((a, b) => a.label.localeCompare(b.label));
+    if (!items.length) continue;
+    list.append(h('fieldset', { class: 'picker-group' }, [
+      h('legend', { text: kind === 'relation' ? 'Relations' : 'Element types' }),
+      ...items.map((item) => h('label', { class: 'picker-item' }, [
+        h('input', { type: 'checkbox', name: 'master-item', value: `${item.kind}:${item.name}` }),
+        h('span', { text: item.label }),
+        item.kind === 'relation' ? h('span', { class: 'muted picker-ends', text: `${item.domain.join('/')} → ${item.range.join('/')}` }) : null,
+      ])),
+    ]));
+  }
+  const body = h('div', {}, [
+    h('p', { class: 'help', text: 'Copy types and relations from the shared library into this project. A relation brings the types it needs.' }),
+    list,
+  ]);
+  openModal('Add from the library', body, async () => {
+    const items = [...body.querySelectorAll('input[name="master-item"]:checked')].map((box) => {
+      const [kind, ...rest] = box.value.split(':');
+      return { kind, name: rest.join(':') };
+    });
+    if (!items.length) throw new Error('Tick at least one');
+    const result = await api.mergeOntologies('to_project', items, false);
+    await afterOntologyChange(`Added ${describeMerge(result, labeller(compare))} from the library`);
+  }, { confirmLabel: 'Add to project', wide: true });
+}
+
+/** How a type or relation is called on screen, from GET /api/ontologies/compare. */
+function labeller(compare) {
+  const labels = new Map(compare.items.map((i) => [`${i.kind}:${i.name}`, i.label]));
+  return (i) => labels.get(`${i.kind}:${i.name}`) || i.name;
+}
+
+function describeMerge(result, label) {
+  const items = [...result.copied, ...result.dependencies];
+  return items.length === 1 ? label(items[0]) : `${items.length} items`;
+}
+
+/** Preview a merge (what comes with it, what is kept), then apply it. */
+async function mergeDialog(direction, items) {
+  let preview;
+  let label;
+  try {
+    const [plan, compare] = await Promise.all([api.mergeOntologies(direction, items, true), api.compareOntologies()]);
+    preview = plan;
+    label = labeller(compare);
+  } catch (error) {
+    toast(error.message, 'error');
+    return;
+  }
+  const where = direction === 'to_master' ? 'the shared library' : 'this project';
+  const body = h('div', { class: 'merge-preview' }, [
+    h('p', { text: `Copy into ${where}:` }),
+    h('ul', {}, preview.copied.map((i) => h('li', { text: `${label(i)} (${i.kind.replace('_', ' ')})` }))),
+    preview.dependencies.length ? h('p', { text: 'Also brings, because they are needed:' }) : null,
+    preview.dependencies.length ? h('ul', {}, preview.dependencies.map((i) => h('li', { text: `${label(i)} (${i.kind.replace('_', ' ')})` }))) : null,
+    ...preview.notes.map((note) => h('p', { class: 'help', text: note })),
+    ...preview.skipped.map((s) => h('p', { class: 'setting-warn', text: `Skipped ${label(s)}: ${s.reason}` })),
+    direction === 'to_master'
+      ? h('p', { class: 'help', text: 'The library is saved with a new version number. Other projects take the change only when they copy it themselves.' })
+      : h('p', { class: 'help', text: 'Properties this project already uses are kept.' }),
+  ]);
+  if (!preview.copied.length && !preview.dependencies.length) {
+    toast('Nothing to copy: both sides already agree on these', 'info');
+    return;
+  }
+  openModal(direction === 'to_master' ? 'Copy to the library' : 'Copy to this project', body, async () => {
+    const result = await api.mergeOntologies(direction, items, false);
+    if (direction === 'to_project') {
+      await afterOntologyChange(`Copied ${describeMerge(result, label)} into this project`);
+    } else {
+      await showOntologies();
+      toast(`Copied ${describeMerge(result, label)} to the library (now v${result.master_version})`, 'success');
+    }
+  }, { confirmLabel: 'Copy' });
+}
+
+// ----------------------------------------------------------------- settings
+async function showSettings(status = '') {
+  const [data, examples] = await Promise.all([api.settings(), api.examples()]);
+  data.examples = examples.examples;
+  renderSettings(el('settings-body'), data, {
+    onSave: async (payload) => {
+      const result = await api.updateSettings(payload);
+      // An API token set here would lock this page out on the next request,
+      // so the browser adopts it immediately.
+      const token = payload.values?.api_token;
+      if (result.changed.includes('api_token') && token && token !== '********') setToken(token);
+      if (result.changed.length) toast(result.saved_to ? 'Settings saved' : 'Settings applied', 'success');
+      return result;
+    },
+    onReload: async (message) => { if (state.projectOpen) await refreshAll(); await showSettings(message); },
+    onTestStorage: (payload) => api.testStorage(payload),
+    onOfferReopen: (result) => confirmReopen(result),
+    onLoadJson: (text, merge, filename) => confirmLoadJson(text, merge, filename),
+  }, status);
+}
+
+/** Switching storage or ontology rebuilds the workspace, which may lose work. */
+function confirmReopen(result) {
+  const fields = result.needs_reopen.join(', ');
+  const body = h('div');
+  body.append(h('p', { text: `Changing ${fields} means re-opening the project against the new settings.` }));
+
+  if (result.unsaved_changes) {
+    body.append(h('p', { class: 'setting-warn' }, [
+      'There are unsaved changes in the current project. Save them first, or they are lost.',
+    ]));
+    body.append(h('div', { style: 'display:flex;gap:8px;margin-top:8px' }, [
+      h('button', {
+        class: 'btn',
+        type: 'button',
+        text: 'Save the current project first',
+        onClick: async () => {
+          try {
+            await api.save('saved before switching storage');
+            toast('Saved', 'success');
+            body.querySelector('.setting-warn').textContent = 'Saved. Safe to re-open now.';
+          } catch (error) {
+            toast(error.message, 'error');
+          }
+        },
+      }),
+    ]));
+  } else {
+    body.append(h('p', { class: 'setting-help', text: 'Nothing is unsaved, so this is safe.' }));
+  }
+
+  openModal('Re-open the project?', body, async () => {
+    const outcome = await api.reopenWorkspace(result.unsaved_changes);
+    toast(`Opened ${outcome.storage.scheme}:${outcome.storage.target} — ${outcome.graph.nodes} elements`, 'success');
+    resetWork();
+    await refreshHeader();
+    if (state.projectOpen) await loadProject();
+    drawNav();
+    await showSettings();
+  }, { confirmLabel: 'Re-open' });
+}
+
+/** Load a JSON graph file the user picked in Settings. */
+async function confirmLoadJson(text, merge, filename) {
+  let document;
+  try {
+    document = JSON.parse(text);
+  } catch (error) {
+    toast(`${filename} is not valid JSON: ${error.message}`, 'error');
+    return;
+  }
+
+  const proceed = async () => {
+    try {
+      const result = await api.importDocument(document, merge);
+      toast(`Loaded ${filename}: ${result.nodes} elements, ${result.edges} relations`, 'success');
+      await refreshAll();
+      resetWork();
+      await go('home');
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+  };
+
+  // Merging keeps what is already there, so only a replace needs the warning.
+  if (merge || !state.dirty) {
+    await proceed();
+    return;
+  }
+
+  const body = h('div', {}, [
+    h('p', { text: `Loading ${filename} replaces everything in the current project.` }),
+    h('p', { class: 'setting-warn', text: 'There are unsaved changes that will be lost.' }),
+  ]);
+  openModal('Load project file?', body, proceed, { confirmLabel: 'Load, discard changes' });
+}
+
+// ------------------------------------------------------------------- chrome
+function wireChrome() {
+  search = elementPicker({
+    id: 'search', placeholder: 'Search everything…  ( / )', keepText: false, limit: 12, grouped: true,
+    hint: 'Type a name, an ID, or anything written in an element.',
+    items: () => state.graph.nodes.map((n) => ({ ...n, search: searchTextOf(n) })),
+    onPick: (item) => { search.input.blur(); openElement(item.id); },
+    extras: (query, matches) => (matches.length > 12 ? [{
+      text: `See all ${matches.length} matches`,
+      onPick: () => {
+        search.input.value = '';
+        search.input.blur();
+        Object.assign(listState('all'), { text: query, gapsOnly: false });
+        go('list', 'all');
+      },
+    }] : []),
+  });
+  search.input.setAttribute('aria-label', 'Search everything');
+  el('search-host').append(search.element);
+
+  el('btn-nav').addEventListener('click', () => {
+    const open = document.body.classList.toggle('nav-open');
+    el('btn-nav').setAttribute('aria-expanded', String(open));
+  });
+  el('btn-project').addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (!state.projectOpen) { go('projects'); return; }
+    const opening = el('project-menu').classList.contains('hidden');
+    el('project-menu').classList.toggle('hidden', !opening);
+    el('btn-project').setAttribute('aria-expanded', String(opening));
+  });
+  el('menu-details').addEventListener('click', () => { closeMenus(); openProjectDetails(); });
+  el('menu-projects').addEventListener('click', () => go('projects'));
+  document.addEventListener('click', (event) => {
+    if (!event.target.closest('.menu-wrap')) closeMenus();
+    if (!event.target.closest('#nav, #btn-nav')) document.body.classList.remove('nav-open');
+  });
+
+  // Switching how the same things are shown keeps the element that is open.
+  el('show-list').addEventListener('click', () => go('list', state.arg, { id: state.selectedId }));
+  el('show-map').addEventListener('click', () => go('map', state.arg, { id: state.selectedId }));
+
+  el('btn-undo').addEventListener('click', () => stepHistory('undo'));
+  el('btn-redo').addEventListener('click', () => stepHistory('redo'));
+  el('btn-save').addEventListener('click', save);
+  el('btn-theme').addEventListener('click', () => { toggleTheme(); mapView._drawLinks(); });
+  el('modal-close').addEventListener('click', closeModal);
+  el('modal-cancel').addEventListener('click', closeModal);
+
+  window.addEventListener('popstate', () => {
+    if (modalOpen()) closeModal();
+    const { view, arg, id } = readAddress();
+    go(view || (state.projectOpen ? 'home' : 'projects'), arg, { id, record: 'replace' });
+  });
+
+  document.addEventListener('keydown', (event) => {
+    const command = event.metaKey || event.ctrlKey;
+    const key = event.key.toLowerCase();
+    if (command && key === 's') { event.preventDefault(); if (state.projectOpen) save(); return; }
+    if (event.key === 'Escape') {
+      if (modalOpen()) closeModal();
+      else if (state.selectedId) closeDetails();
+      return;
+    }
+    // In a text field Ctrl+Z belongs to the text; single letters are typing.
+    if (modalOpen() || event.target.matches('input, textarea, select') || !state.projectOpen) return;
+    if (command) {
+      if (key === 'z') { event.preventDefault(); stepHistory(event.shiftKey ? 'redo' : 'undo'); }
+      if (key === 'y') { event.preventDefault(); stepHistory('redo'); }
+      return;
+    }
+    if (event.altKey) return;
+    if (key === '/') { event.preventDefault(); search.input.focus(); }
+    if (key === 'n') {
+      event.preventDefault();
+      if (state.view === 'list' && el('quick-add')) el('quick-add').focus();
+      else openElementForm({ type: state.arg && state.view === 'map' && state.arg !== 'all' ? state.arg : null });
+    }
+    if (key === 'l' && state.selectedId) { event.preventDefault(); openLink({ fromId: state.selectedId }); }
+    if (key === 'e' && state.selectedId) { event.preventDefault(); openElementForm({ id: state.selectedId }); }
+  });
+}
+
+function closeMenus() {
+  el('project-menu').classList.add('hidden');
+  el('btn-project').setAttribute('aria-expanded', 'false');
 }
 
 async function save() {
   try {
     const result = await api.save('saved from the web interface');
     setDirty(false);
-    toast(result.message === 'no changes' ? 'Nothing to save' : `Saved to ${result.location || 'storage'}`, 'success');
+    toast(result.message === 'no changes' ? 'Nothing to save' : 'Saved', 'success');
   } catch (error) {
     toast(error.message, 'error');
   }
@@ -1103,43 +1270,6 @@ async function save() {
 function setDirty(value) {
   state.dirty = value;
   el('dirty-flag').classList.toggle('hidden', !value);
-}
-
-function showTooltip(node, event) {
-  const tooltip = el('tooltip');
-  if (!node) { tooltip.classList.add('hidden'); return; }
-  const spec = state.ontology.node_types[node.type] || {};
-  const rows = Object.entries(node.properties || {})
-    .filter(([key]) => ['status', 'maturity', 'activity_type', 'gate', 'role', 'priority'].includes(key))
-    .map(([key, value]) => `${key.replace(/_/g, ' ')}: ${formatValue(value)}`);
-
-  tooltip.replaceChildren(
-    h('div', { class: 'tt-type', text: spec.label || node.type }),
-    h('div', { style: 'font-weight:600;margin:2px 0 3px', text: node.label }),
-    ...rows.map((row) => h('div', { class: 'muted', style: 'font-size:11px', text: row })),
-  );
-  tooltip.classList.remove('hidden');
-  const wrap = tooltip.parentElement.getBoundingClientRect();
-  tooltip.style.left = `${Math.min(event.clientX - wrap.left + 14, wrap.width - 330)}px`;
-  tooltip.style.top = `${event.clientY - wrap.top + 14}px`;
-}
-
-function toast(message, kind = 'info') {
-  const node = h('div', { class: `toast ${kind}`, text: message });
-  el('toasts').append(node);
-  setTimeout(() => node.remove(), kind === 'error' ? 7000 : 3200);
-}
-
-function restoreTheme() {
-  const stored = localStorage.getItem('setm.theme');
-  if (stored) document.documentElement.dataset.theme = stored;
-}
-
-function toggleTheme() {
-  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-  document.documentElement.dataset.theme = next;
-  localStorage.setItem('setm.theme', next);
-  graphView._draw();
 }
 
 boot();

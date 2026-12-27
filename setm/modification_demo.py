@@ -98,11 +98,11 @@ BUSINESS_PROCESSES: list[tuple[str, str, str, str]] = [
 
 TOOLS: list[dict[str, Any]] = [
     {
-        "id": "tool.doors",
-        "name": "DOORS Next",
+        "id": "tool.requirements",
+        "name": "Requirements management tool",
         "tool_type": "requirements_management",
-        "vendor": "IBM",
-        "version": "7.0.2",
+        "vendor": "Commercial supplier",
+        "version": "7.0",
         "licence_model": "site_licence",
         "licence_count": 30,
         "qualification_status": "not_required",
@@ -110,35 +110,35 @@ TOOLS: list[dict[str, Any]] = [
         "admin": "per.osei",
     },
     {
-        "id": "tool.catia",
-        "name": "CATIA V6",
+        "id": "tool.design3d",
+        "name": "3D design tool",
         "tool_type": "architecture_modelling",
-        "vendor": "Dassault Systemes",
-        "version": "V6R2023",
+        "vendor": "Commercial supplier",
+        "version": "6.3",
         "licence_model": "commercial_floating",
         "licence_count": 15,
         "qualification_status": "not_required",
-        "output_formats": ["CATPart", "STEP"],
+        "output_formats": ["STEP", "PDF"],
         "admin": "per.bianchi",
     },
     {
-        "id": "tool.matlab",
-        "name": "MATLAB / Simulink",
+        "id": "tool.numerical",
+        "name": "Numerical analysis tool",
         "tool_type": "analysis",
-        "vendor": "MathWorks",
-        "version": "R2023b",
+        "vendor": "Commercial supplier",
+        "version": "10.4",
         "licence_model": "commercial_floating",
         "licence_count": 20,
         "qualification_status": "not_required",
-        "output_formats": ["CSV", "MAT"],
+        "output_formats": ["CSV", "XLSX"],
         "admin": "per.farrow",
     },
     {
-        "id": "tool.gitlab",
-        "name": "GitLab",
+        "id": "tool.repository",
+        "name": "Configuration repository",
         "tool_type": "configuration_management",
-        "vendor": "GitLab Inc.",
-        "version": "16.x",
+        "vendor": "Commercial supplier",
+        "version": "16.0",
         "licence_model": "site_licence",
         "qualification_status": "not_required",
         "output_formats": ["JSON", "Turtle"],
@@ -149,19 +149,19 @@ TOOLS: list[dict[str, Any]] = [
 
 #: Tool chain: which tool hands data to which, and whether the hop is automated.
 TOOL_CHAIN: list[tuple[str, str, str, bool]] = [
-    ("tool.doors", "tool.catia", "ReqIF", True),
-    ("tool.catia", "tool.matlab", "STEP", False),
-    ("tool.matlab", "tool.gitlab", "CSV", True),
+    ("tool.requirements", "tool.design3d", "ReqIF", True),
+    ("tool.design3d", "tool.numerical", "STEP", False),
+    ("tool.numerical", "tool.repository", "CSV", True),
 ]
 
 METHOD_TOOLS: list[tuple[str, str]] = [
-    ("mth.interface", "tool.catia"),
-    ("mth.perf", "tool.matlab"),
+    ("mth.interface", "tool.design3d"),
+    ("mth.perf", "tool.numerical"),
 ]
 
 METHODS: list[tuple[str, str, str, str]] = [
-    ("mth.interface", "Interface control analysis", "ICD comparison against the architecture baseline", "CATIA"),
-    ("mth.perf", "Performance substantiation analysis", "CFD and flight-test correlation", "MATLAB, Simulink"),
+    ("mth.interface", "Interface control analysis", "ICD comparison against the architecture baseline", "3D design tool"),
+    ("mth.perf", "Performance substantiation analysis", "CFD and flight-test correlation", "Numerical analysis tool"),
     ("mth.weight", "Weight and balance analysis", "Mass properties tracking against the kit budget", "spreadsheet-based W&B tool"),
 ]
 
@@ -187,26 +187,26 @@ SYSTEM_ELEMENTS: list[tuple[str, str, str, str, str | None]] = [
     ("sys.galley", "Cabin galley assembly", "equipment", "AC-40-01", "sys.cabin"),
 ]
 
-REQUIREMENTS: list[tuple[str, str, str, str, str, str]] = [
+REQUIREMENTS: list[tuple[str, str, str, str, str, str, str]] = [
     (
-        "req.dmsms", "VOY-REQ-0010",
+        "req.dmsms", "VOY-REQ-0010", "Replacement LRU fits like for like",
         "The replacement flight-management LRU shall be form-fit-function equivalent to the obsolete unit.",
         "subsystem", "inspection", "sys.fmc",
     ),
     (
-        "req.fuelburn", "VOY-REQ-0020",
+        "req.fuelburn", "VOY-REQ-0020", "Fuel-burn reduction",
         "The modified aircraft shall demonstrate a fuel-burn reduction of at least 1.5% relative to the "
         "pre-modification baseline at the typical mission profile.",
         "system", "test", "sys.propulsion",
     ),
     (
-        "req.weight", "VOY-REQ-0030",
+        "req.weight", "VOY-REQ-0030", "Retrofit kit weight limit",
         "The retrofit kit installed weight shall not exceed the structural weight budget allocated to the "
         "cabin modification.",
         "subsystem", "inspection", "sys.structure",
     ),
     (
-        "req.iface", "VOY-REQ-0040",
+        "req.iface", "VOY-REQ-0040", "No new avionics-to-cabin wiring",
         "The modification shall preserve the existing avionics-to-cabin data interface without requiring "
         "new wiring runs.",
         "interface", "demonstration", "sys.iface",
@@ -273,7 +273,7 @@ ACTIVITIES: list[dict[str, Any]] = [
         "process": "proc.arch",
         "business": "bp.reviewgate",
         "methods": ["mth.interface"],
-        "tools": ["tool.catia"],
+        "tools": ["tool.design3d"],
         "weight": "high",
         "status": "done",
         "effort": 40,
@@ -292,7 +292,7 @@ ACTIVITIES: list[dict[str, Any]] = [
         "process": "proc.analysis",
         "business": "bp.config",
         "methods": [],
-        "tools": ["tool.doors"],
+        "tools": ["tool.requirements"],
         "weight": "high",
         "status": "done",
         "effort": 30,
@@ -311,7 +311,7 @@ ACTIVITIES: list[dict[str, Any]] = [
         "process": "proc.arch",
         "business": "bp.reviewgate",
         "methods": ["mth.interface"],
-        "tools": ["tool.catia"],
+        "tools": ["tool.design3d"],
         "weight": "high",
         "status": "in_progress",
         "effort": 70,
@@ -330,7 +330,7 @@ ACTIVITIES: list[dict[str, Any]] = [
         "process": "proc.arch",
         "business": "bp.reviewgate",
         "methods": ["mth.interface"],
-        "tools": ["tool.catia"],
+        "tools": ["tool.design3d"],
         "weight": "medium",
         "status": "in_review",
         "effort": 25,
@@ -348,7 +348,7 @@ ACTIVITIES: list[dict[str, Any]] = [
         "process": "proc.analysis",
         "business": "bp.reviewgate",
         "methods": ["mth.perf"],
-        "tools": ["tool.matlab"],
+        "tools": ["tool.numerical"],
         "weight": "high",
         "status": "in_review",
         "effort": 45,
@@ -367,7 +367,7 @@ ACTIVITIES: list[dict[str, Any]] = [
         "process": "proc.analysis",
         "business": "bp.reviewgate",
         "methods": ["mth.perf"],
-        "tools": ["tool.matlab"],
+        "tools": ["tool.numerical"],
         "weight": "high",
         "status": "in_progress",
         "effort": 60,
@@ -385,7 +385,7 @@ ACTIVITIES: list[dict[str, Any]] = [
         "process": "proc.analysis",
         "business": "bp.config",
         "methods": ["mth.weight"],
-        "tools": ["tool.matlab"],
+        "tools": ["tool.numerical"],
         "weight": "high",
         "status": "in_progress",
         "effort": 30,
@@ -404,7 +404,7 @@ ACTIVITIES: list[dict[str, Any]] = [
         "process": "proc.arch",
         "business": "bp.reviewgate",
         "methods": ["mth.weight"],
-        "tools": ["tool.catia"],
+        "tools": ["tool.design3d"],
         "weight": "medium",
         "status": "not_started",
         "effort": 50,
@@ -422,7 +422,7 @@ ACTIVITIES: list[dict[str, Any]] = [
         "process": "proc.reqmgmt",
         "business": "bp.reviewgate",
         "methods": [],
-        "tools": ["tool.doors"],
+        "tools": ["tool.requirements"],
         "weight": "high",
         "status": "in_progress",
         "effort": 35,
@@ -440,7 +440,7 @@ ACTIVITIES: list[dict[str, Any]] = [
         "process": "proc.verification",
         "business": "bp.reviewgate",
         "methods": [],
-        "tools": ["tool.doors"],
+        "tools": ["tool.requirements"],
         "weight": "high",
         "status": "not_started",
         "effort": 40,
@@ -458,7 +458,7 @@ ACTIVITIES: list[dict[str, Any]] = [
         "process": "proc.safety",
         "business": "bp.reviewgate",
         "methods": [],
-        "tools": ["tool.matlab"],
+        "tools": ["tool.numerical"],
         "weight": "medium",
         "status": "not_started",
         "effort": 35,
@@ -581,11 +581,11 @@ def build_modification_demo(ontology: Ontology) -> GraphDocument:
         if parent:
             link("PART_OF", node_id, parent)
 
-    for node_id, requirement_id, statement, level, method, element in REQUIREMENTS:
+    for node_id, requirement_id, name, statement, level, method, element in REQUIREMENTS:
         node(
             node_id,
             "Requirement",
-            name=statement[:70],
+            name=name,
             requirement_id=requirement_id,
             statement=statement,
             level=level,

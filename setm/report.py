@@ -3,7 +3,7 @@
 A chief engineer reviewing one activity, work package or milestone needs to take
 something into the room that is not a live web page: a self-contained page for a
 review pack, or Markdown to paste into a minute. This module renders exactly
-what the inspector shows -- properties, traceability grouped by question, the
+what the details panel shows -- properties, traceability grouped by question, the
 gaps the ontology says are missing, impact and provenance -- into a document.
 
 Nothing here hardcodes vocabulary: the sections come from the ontology, so a

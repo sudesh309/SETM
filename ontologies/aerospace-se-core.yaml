@@ -16,7 +16,7 @@
 
 ontology:
   id: aerospace-se-core
-  version: "1.1.0"
+  version: "1.2.0"
   title: Aerospace Systems Engineering Core
   description: >-
     Vocabulary for planning and tracing systems engineering work on an aerospace
@@ -45,7 +45,7 @@ property_sets:
       type: string
       label: Reference / document id
       group: Identity
-      description: Programme document or database reference, e.g. a DOORS module or a drawing number.
+      description: Programme document or database reference, e.g. a requirements module or a drawing number.
 
   weighting:
     weight:
@@ -53,10 +53,9 @@ property_sets:
       label: Weight
       group: Weighting
       description: >-
-        How much this element or relation matters to the programme. Applied to
-        every element and every relation via `default_properties` below.
-        Defaults to high, so nothing is quietly treated as unimportant: an
-        engineer must actively decide something is low weight.
+        How much this matters to the programme. Everything starts as high, so
+        nothing is quietly treated as unimportant: someone has to decide that
+        it is.
       values: [low, medium, high]
       default: high
 
@@ -596,6 +595,7 @@ edge_types:
 
   CONSULTED_ON:
     label: is consulted on
+    inverse_label: consults
     question: who
     domain: [Person, Organisation]
     range: [Activity]
@@ -604,6 +604,7 @@ edge_types:
 
   LED_BY:
     label: is led by
+    inverse_label: leads
     question: who
     domain: [WorkPackage]
     range: [Person]
@@ -622,6 +623,7 @@ edge_types:
 
   BELONGS_TO_ORG:
     label: belongs to
+    inverse_label: includes
     question: who
     domain: [Person]
     range: [Organisation]
@@ -647,6 +649,7 @@ edge_types:
 
   PRECEDES:
     label: precedes
+    inverse_label: follows
     question: when
     domain: [Milestone]
     range: [Milestone]
@@ -687,6 +690,7 @@ edge_types:
 
   MITIGATES:
     label: mitigates
+    inverse_label: is mitigated by
     question: why
     domain: [Activity, Deliverable]
     range: [Risk]
@@ -713,6 +717,7 @@ edge_types:
 
   SATISFIES:
     label: satisfies
+    inverse_label: is satisfied by
     question: why
     domain: [SystemElement, Deliverable]
     range: [Requirement]
@@ -720,6 +725,7 @@ edge_types:
 
   DERIVED_FROM:
     label: is derived from
+    inverse_label: is the source of
     question: why
     domain: [Requirement]
     range: [Requirement, Objective]
@@ -728,6 +734,7 @@ edge_types:
 
   ALLOCATED_TO:
     label: is allocated to
+    inverse_label: carries
     question: what
     domain: [Requirement]
     range: [SystemElement]
@@ -745,6 +752,7 @@ edge_types:
 
   GOVERNED_BY:
     label: is governed by
+    inverse_label: governs
     question: how
     domain: [Activity, WorkPackage, Deliverable, Tool]
     range: [BusinessProcess]
@@ -752,6 +760,7 @@ edge_types:
 
   USES_METHOD:
     label: uses method
+    inverse_label: is used by
     question: how
     domain: [Activity]
     range: [Method]
@@ -759,6 +768,7 @@ edge_types:
 
   PRESCRIBES:
     label: prescribes
+    inverse_label: is prescribed by
     question: how
     domain: [SEProcess, BusinessProcess]
     range: [Method, Deliverable, Tool]
@@ -802,6 +812,7 @@ edge_types:
 
   EXCHANGES_DATA_WITH:
     label: exchanges data with
+    inverse_label: exchanges data with
     question: how
     domain: [Tool]
     range: [Tool]
@@ -831,6 +842,7 @@ edge_types:
 
   CONSUMES:
     label: consumes
+    inverse_label: is consumed by
     question: what
     domain: [Activity]
     range: [Deliverable]
@@ -839,6 +851,7 @@ edge_types:
 
   APPLIES_TO:
     label: applies to
+    inverse_label: is covered by
     question: what
     domain: [Activity, Deliverable, Requirement]
     range: [SystemElement]
@@ -846,6 +859,7 @@ edge_types:
 
   PART_OF:
     label: is part of
+    inverse_label: is made up of
     question: what
     domain: [SystemElement]
     range: [SystemElement]
@@ -863,6 +877,7 @@ edge_types:
 
   PARAMETER_LINK:
     label: relates to parameter
+    inverse_label: relates to parameter
     question: what
     domain: [Parameter]
     range: [Parameter]
@@ -909,9 +924,9 @@ profiles:
   full:
     label: Full
     description: >-
-      Every element type and relation in the ontology, including processes,
+      Every element type and relation in the library, including processes,
       methods, tools and data exchange, system architecture, parameters and
-      assumptions. Types added to the ontology later appear automatically.
+      assumptions. Right when several teams share one plan.
 
 # Semantic roles: how the generic KPI engine finds this ontology's concepts.
 # Rename a type above and update it here; no code changes are needed.

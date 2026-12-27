@@ -1,9 +1,9 @@
 // Project configuration: which element types and relations a project uses.
 //
-// One picker serves both "New project" and "Customise this project". It is
-// generated from GET /api/project/configuration: the presets (Light, Full)
-// come from the ontology file, and so does the catalogue of types and
-// relations, so a tailored ontology produces a tailored picker.
+// Used by the new-project form to choose from the shared library (the master
+// ontology). It is generated from GET /api/ontologies/catalogue: the presets
+// (Light, Full) and the catalogue both come from the library, so a tailored
+// library produces a tailored picker.
 
 import { h } from './forms.js';
 
@@ -14,11 +14,12 @@ const CATEGORY_ORDER = ['Why', 'What', 'How', 'Who', 'When'];
  *
  * @param config  the /api/project/configuration payload
  * @param initial {preset, node_types, edge_types} to start from
+ * @param below   an element to show under the lists when types are being chosen
  * @param lockInUse  when customising a live project: anything with elements
  *                   in it stays ticked, because switching it off would strand them
  * @returns {{element: HTMLElement, value: () => object}}
  */
-export function buildTypePicker(config, { initial, lockInUse = false } = {}) {
+export function buildTypePicker(config, { initial, lockInUse = false, below = null } = {}) {
   const nodeSpecs = config.catalogue.node_types;
   const edgeSpecs = config.catalogue.edge_types;
   const known = new Set(nodeSpecs.map((n) => n.name));
@@ -52,7 +53,12 @@ export function buildTypePicker(config, { initial, lockInUse = false } = {}) {
       const missing = [...spec.domain, ...spec.range].filter((n) => known.has(n) && !selectedNodes.has(n));
       edgeNotes.get(spec.name).textContent = open ? '' : `needs ${[...new Set(missing)].join(' or ')}`;
     }
-    for (const [name, card] of cards) card.classList.toggle('active', name === preset);
+    for (const [name, card] of cards) {
+      card.classList.toggle('active', name === preset);
+      card.setAttribute('aria-pressed', String(name === preset));
+    }
+    lists.classList.toggle('hidden', preset !== 'custom');
+    below?.classList.toggle('hidden', preset !== 'custom');
     const edges = edgeSpecs.filter((spec) => selectedEdges.has(spec.name) && available(spec)).length;
     summary.textContent = `${selectedNodes.size} element type${selectedNodes.size === 1 ? '' : 's'} · `
       + `${edges} relation${edges === 1 ? '' : 's'}`;
@@ -75,10 +81,10 @@ export function buildTypePicker(config, { initial, lockInUse = false } = {}) {
 
   // ---- preset cards
   const cardRow = h('div', { class: 'preset-row' });
-  for (const p of [...presets, { name: 'custom', label: 'Custom', description: 'Start from either and tick exactly the element types and relations this project needs.' }]) {
+  for (const p of [...presets, { name: 'custom', label: 'Choose types…', description: 'Pick exactly which element types and relations to use, and add your own.' }]) {
     const counts = p.node_types
       ? `${p.node_types.length} types · ${p.edge_types.length} relations`
-      : 'your selection';
+      : 'your own mix';
     const card = h('button', {
       type: 'button',
       class: 'preset-card',
@@ -167,8 +173,8 @@ export function buildTypePicker(config, { initial, lockInUse = false } = {}) {
     ]));
   }
 
-  const element = h('div', { class: 'type-picker' }, [
-    cardRow,
+  // Light and Full need no further questions; the full lists open for "Choose types…".
+  const lists = h('div', { class: 'picker-lists', id: 'picker-lists' }, [
     summary,
     h('div', { class: 'form-group-title', text: 'Element types' }),
     nodeHost,
@@ -178,6 +184,7 @@ export function buildTypePicker(config, { initial, lockInUse = false } = {}) {
       edgeHost,
     ]),
   ]);
+  const element = h('div', { class: 'type-picker' }, [cardRow, lists, below]);
   // Whatever the starting point, what the project already uses stays ticked.
   for (const spec of nodeSpecs) if (locked(spec)) selectedNodes.add(spec.name);
   for (const spec of edgeSpecs) if (locked(spec)) selectedEdges.add(spec.name);
@@ -195,12 +202,4 @@ export function buildTypePicker(config, { initial, lockInUse = false } = {}) {
       };
     },
   };
-}
-
-/** One line describing a profile: "Light · 8 element types · 15 relations". */
-export function describeProfile(config) {
-  const presetName = config.profile?.preset || 'full';
-  const preset = config.presets.find((p) => p.name === presetName);
-  const label = preset ? preset.label : presetName.charAt(0).toUpperCase() + presetName.slice(1);
-  return `${label} · ${config.active.node_types.length} element types · ${config.active.edge_types.length} relations`;
 }

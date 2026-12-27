@@ -263,7 +263,7 @@ def test_tool_usage_kpi_section(demo_workspace):
     response = call(demo_workspace, "GET", "/api/kpi", section="tool_usage")
     assert response.status == 200
     labels = {item["label"] for item in response.body["items"]}
-    assert "Zemax OpticStudio" in labels
+    assert "Optical simulation tool" in labels
 
 
 def test_allowed_edges_offers_tool_relations(demo_workspace):
@@ -278,10 +278,11 @@ def test_examples_lists_both_worked_examples(workspace):
     assert names == {"payload", "modification"}
 
 
-def test_loading_an_example_replaces_the_graph(workspace):
+def test_loading_an_example_opens_it_as_a_new_project(workspace):
     from setm.modification_demo import build_modification_demo
 
     expected = build_modification_demo(workspace.ontology)
+    before = workspace.settings.storage
 
     response = call(workspace, "POST", "/api/examples/load", {"name": "modification"})
     assert response.status == 200
@@ -291,8 +292,137 @@ def test_loading_an_example_replaces_the_graph(workspace):
 
     health = call(workspace, "GET", "/api/health")
     assert health.body["graph"]["nodes"] == len(expected.nodes)
+    # A project of its own: the one that was open is untouched, not overwritten.
+    assert workspace.settings.storage != before
+    assert workspace.settings.storage.endswith(".json")
 
 
 def test_loading_an_unknown_example_is_rejected(workspace):
     response = call(workspace, "POST", "/api/examples/load", {"name": "nope"})
     assert response.status == 422
+
+
+# -- undo, relation edits, gaps and coverage --------------------------------- #
+
+
+def make(workspace, type_name, name):
+    return call(workspace, "POST", "/api/nodes", {"type": type_name, "properties": {"name": name}}).body
+
+
+def test_undo_and_redo_over_the_api(workspace):
+    node = make(workspace, "Requirement", "Mass limit")
+    gone = call(workspace, "DELETE", f"/api/nodes/{node['id']}").body
+    undone = call(workspace, "POST", "/api/undo", {"change": gone["change"]})
+    assert undone.status == 200
+    assert undone.body["change"]["label"] == 'Delete Requirement "Mass limit"'
+    assert call(workspace, "GET", f"/api/nodes/{node['id']}").status == 200
+    assert call(workspace, "GET", "/api/health").body["history"]["redo"]["id"] == gone["change"]
+    assert call(workspace, "POST", "/api/redo").status == 200
+    assert call(workspace, "GET", f"/api/nodes/{node['id']}").status == 404
+    # Autosave is on here: what was undone and redone is what is stored.
+    assert node["id"] not in {n.id for n in workspace.backend.load().nodes}
+
+
+def test_undo_of_a_change_that_is_no_longer_the_latest_is_409(workspace):
+    first = make(workspace, "Requirement", "One")
+    make(workspace, "Requirement", "Two")
+    refused = call(workspace, "POST", "/api/undo", {"change": first["change"]})
+    assert refused.status == 409
+    assert "Two" in refused.body["error"]["message"]
+    assert call(workspace, "POST", "/api/undo", {"change": "latest"}).status == 422
+
+
+def test_retyping_and_editing_is_one_step(workspace):
+    node = make(workspace, "Requirement", "Mass limit")
+    revision = workspace.store.revision
+    call(workspace, "PATCH", f"/api/nodes/{node['id']}", {"type": "Risk", "properties": {"name": "Too heavy"}})
+    assert workspace.store.revision == revision + 1
+    call(workspace, "POST", "/api/undo")
+    restored = workspace.store.node(node["id"])
+    assert (restored.type, restored.label) == ("Requirement", "Mass limit")
+
+
+def test_a_refused_edit_does_not_leave_the_type_changed(workspace):
+    node = make(workspace, "Requirement", "Mass limit")
+    body = {"type": "Risk", "properties": {"name": None}}
+    assert call(workspace, "PATCH", f"/api/nodes/{node['id']}", body).status == 422
+    assert workspace.store.node(node["id"]).type == "Requirement"
+
+
+def test_a_relation_can_be_pointed_elsewhere(workspace):
+    ann, raj = make(workspace, "Person", "Ann"), make(workspace, "Person", "Raj")
+    work = make(workspace, "Activity", "Weigh it")
+    link = {"type": "RESPONSIBLE_FOR", "source": ann["id"], "target": work["id"]}
+    edge = call(workspace, "POST", "/api/edges", link).body
+    moved = call(workspace, "PATCH", f"/api/edges/{edge['id']}", {"source": raj["id"]})
+    assert moved.status == 200
+    assert (moved.body["id"], moved.body["source"]) == (edge["id"], raj["id"])
+    wrong = call(workspace, "PATCH", f"/api/edges/{edge['id']}", {"type": "VERIFIES"})
+    assert wrong.status == 422
+
+
+def test_project_details_can_be_edited_and_undone(workspace):
+    before = call(workspace, "GET", "/api/project").body["name"]
+    edited = call(workspace, "PATCH", "/api/project", {"name": "Demonstrator", "phase": "B"})
+    assert (edited.body["name"], edited.body["phase"]) == ("Demonstrator", "B")
+    assert call(workspace, "PATCH", "/api/project", {"name": "  "}).status == 422
+    call(workspace, "POST", "/api/undo")
+    assert call(workspace, "GET", "/api/project").body["name"] == before
+
+
+def test_history_does_not_survive_a_different_graph(demo_workspace):
+    make(demo_workspace, "Risk", "Late")
+    demo_workspace.save()
+    call(demo_workspace, "POST", "/api/reload")
+    assert call(demo_workspace, "POST", "/api/undo").status == 409
+
+
+def test_coverage_and_gaps_over_the_api(demo_workspace):
+    grid = call(demo_workspace, "GET", "/api/coverage", rows="Milestone", columns="Activity")
+    assert grid.status == 200 and grid.body["cells"]
+    assert call(demo_workspace, "GET", "/api/coverage", rows="Requirement", columns="Person").status == 422
+    gaps = call(demo_workspace, "GET", "/api/gaps").body
+    assert gaps["rules"] and all(demo_workspace.store.has_node(i) for i in gaps["gaps"])
+
+
+def test_new_routes_need_an_open_project(ontology):
+    from setm.config import Settings
+    from setm.workspace import Workspace
+
+    blank = Workspace.blank(Settings(ontology="aerospace-se-core"))
+    for method, path in (("POST", "/api/undo"), ("POST", "/api/redo"), ("GET", "/api/coverage"), ("GET", "/api/gaps")):
+        assert call(blank, method, path).status == 409
+
+
+def test_an_element_can_be_created_already_linked(workspace):
+    requirement = make(workspace, "Requirement", "Mass limit")
+    body = {"type": "Activity", "properties": {"name": "Weigh it"}, "link": {"type": "VERIFIES", "target": requirement["id"]}}
+    created = call(workspace, "POST", "/api/nodes", body)
+    assert created.status == 201
+    assert (created.body["link"]["source"], created.body["link"]["target"]) == (created.body["id"], requirement["id"])
+    call(workspace, "POST", "/api/undo", {"change": created.body["change"]})
+    assert (workspace.store.node_count, workspace.store.edge_count) == (1, 0)
+
+
+def test_a_refused_link_leaves_no_stray_element(workspace):
+    requirement = make(workspace, "Requirement", "Mass limit")
+    for link in ({"type": "VERIFIES", "source": requirement["id"]}, {"type": "VERIFIES"}, {"target": requirement["id"]}, "x"):
+        body = {"type": "Activity", "properties": {"name": "Weigh it"}, "link": link}
+        assert call(workspace, "POST", "/api/nodes", body).status == 422
+    assert workspace.store.node_count == 1
+
+
+def test_a_new_element_can_take_over_a_link_that_allows_only_one(workspace):
+    ann, work = make(workspace, "Person", "Ann"), make(workspace, "Activity", "Weigh it")
+    edge = call(
+        workspace, "POST", "/api/edges", {"type": "RESPONSIBLE_FOR", "source": ann["id"], "target": work["id"]}
+    ).body
+    link = {"type": "RESPONSIBLE_FOR", "target": work["id"]}
+    body = {"type": "Person", "properties": {"name": "Raj"}, "link": link}
+    assert call(workspace, "POST", "/api/nodes", body).status == 422
+    link["replaces"] = edge["id"]
+    raj = call(workspace, "POST", "/api/nodes", body).body
+    assert (raj["link"]["id"], raj["link"]["source"]) == (edge["id"], raj["id"])
+    call(workspace, "POST", "/api/undo")
+    assert workspace.store.edge(edge["id"]).source == ann["id"]
+    assert not workspace.store.has_node(raj["id"])

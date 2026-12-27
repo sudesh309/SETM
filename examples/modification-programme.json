@@ -458,7 +458,7 @@
       "type": "Method",
       "properties": {
         "technique": "ICD comparison against the architecture baseline",
-        "tooling": "CATIA",
+        "tooling": "3D design tool",
         "weight": "high",
         "name": "Interface control analysis"
       },
@@ -476,7 +476,7 @@
       "type": "Method",
       "properties": {
         "technique": "CFD and flight-test correlation",
-        "tooling": "MATLAB, Simulink",
+        "tooling": "Numerical analysis tool",
         "weight": "high",
         "name": "Performance substantiation analysis"
       },
@@ -508,12 +508,12 @@
       }
     },
     {
-      "id": "tool.doors",
+      "id": "tool.requirements",
       "type": "Tool",
       "properties": {
         "tool_type": "requirements_management",
-        "vendor": "IBM",
-        "version": "7.0.2",
+        "vendor": "Commercial supplier",
+        "version": "7.0",
         "licence_model": "site_licence",
         "licence_count": 30,
         "qualification_status": "not_required",
@@ -525,7 +525,7 @@
         "maturity": "concept",
         "criticality": "medium",
         "weight": "high",
-        "name": "DOORS Next"
+        "name": "Requirements management tool"
       },
       "provenance": {
         "created_at": "2026-09-22T02:18:59Z",
@@ -537,24 +537,24 @@
       }
     },
     {
-      "id": "tool.catia",
+      "id": "tool.design3d",
       "type": "Tool",
       "properties": {
         "tool_type": "architecture_modelling",
-        "vendor": "Dassault Systemes",
-        "version": "V6R2023",
+        "vendor": "Commercial supplier",
+        "version": "6.3",
         "licence_model": "commercial_floating",
         "licence_count": 15,
         "qualification_status": "not_required",
         "output_formats": [
-          "CATPart",
-          "STEP"
+          "STEP",
+          "PDF"
         ],
         "status": "in_progress",
         "maturity": "concept",
         "criticality": "medium",
         "weight": "high",
-        "name": "CATIA V6"
+        "name": "3D design tool"
       },
       "provenance": {
         "created_at": "2026-09-22T02:18:59Z",
@@ -566,24 +566,24 @@
       }
     },
     {
-      "id": "tool.matlab",
+      "id": "tool.numerical",
       "type": "Tool",
       "properties": {
         "tool_type": "analysis",
-        "vendor": "MathWorks",
-        "version": "R2023b",
+        "vendor": "Commercial supplier",
+        "version": "10.4",
         "licence_model": "commercial_floating",
         "licence_count": 20,
         "qualification_status": "not_required",
         "output_formats": [
           "CSV",
-          "MAT"
+          "XLSX"
         ],
         "status": "in_progress",
         "maturity": "concept",
         "criticality": "medium",
         "weight": "high",
-        "name": "MATLAB / Simulink"
+        "name": "Numerical analysis tool"
       },
       "provenance": {
         "created_at": "2026-09-22T02:18:59Z",
@@ -595,12 +595,12 @@
       }
     },
     {
-      "id": "tool.gitlab",
+      "id": "tool.repository",
       "type": "Tool",
       "properties": {
         "tool_type": "configuration_management",
-        "vendor": "GitLab Inc.",
-        "version": "16.x",
+        "vendor": "Commercial supplier",
+        "version": "16.0",
         "licence_model": "site_licence",
         "qualification_status": "not_required",
         "output_formats": [
@@ -611,7 +611,7 @@
         "maturity": "concept",
         "criticality": "medium",
         "weight": "medium",
-        "name": "GitLab"
+        "name": "Configuration repository"
       },
       "provenance": {
         "created_at": "2026-09-22T02:18:59Z",
@@ -898,7 +898,7 @@
         "maturity": "reviewed",
         "criticality": "medium",
         "weight": "high",
-        "name": "The replacement flight-management LRU shall be form-fit-function equiv"
+        "name": "Replacement LRU fits like for like"
       },
       "provenance": {
         "created_at": "2026-09-22T02:18:59Z",
@@ -921,7 +921,7 @@
         "maturity": "reviewed",
         "criticality": "medium",
         "weight": "high",
-        "name": "The modified aircraft shall demonstrate a fuel-burn reduction of at le"
+        "name": "Fuel-burn reduction"
       },
       "provenance": {
         "created_at": "2026-09-22T02:18:59Z",
@@ -944,7 +944,7 @@
         "maturity": "reviewed",
         "criticality": "medium",
         "weight": "high",
-        "name": "The retrofit kit installed weight shall not exceed the structural weig"
+        "name": "Retrofit kit weight limit"
       },
       "provenance": {
         "created_at": "2026-09-22T02:18:59Z",
@@ -967,7 +967,7 @@
         "maturity": "reviewed",
         "criticality": "medium",
         "weight": "high",
-        "name": "The modification shall preserve the existing avionics-to-cabin data in"
+        "name": "No new avionics-to-cabin wiring"
       },
       "provenance": {
         "created_at": "2026-09-22T02:18:59Z",
@@ -1685,7 +1685,7 @@
       "id": "rel-7c747f6cdc14",
       "type": "ADMINISTERS",
       "source": "per.osei",
-      "target": "tool.doors",
+      "target": "tool.requirements",
       "properties": {
         "weight": "high"
       },
@@ -1702,7 +1702,7 @@
       "id": "rel-e03c03852ea8",
       "type": "ADMINISTERS",
       "source": "per.bianchi",
-      "target": "tool.catia",
+      "target": "tool.design3d",
       "properties": {
         "weight": "high"
       },
@@ -1719,7 +1719,7 @@
       "id": "rel-0322dcb0a967",
       "type": "ADMINISTERS",
       "source": "per.farrow",
-      "target": "tool.matlab",
+      "target": "tool.numerical",
       "properties": {
         "weight": "high"
       },
@@ -1736,7 +1736,7 @@
       "id": "rel-8d92794525fd",
       "type": "ADMINISTERS",
       "source": "per.osei",
-      "target": "tool.gitlab",
+      "target": "tool.repository",
       "properties": {
         "weight": "high"
       },
@@ -1753,7 +1753,7 @@
       "id": "rel-30682980db18",
       "type": "IMPLEMENTED_BY_TOOL",
       "source": "mth.interface",
-      "target": "tool.catia",
+      "target": "tool.design3d",
       "properties": {
         "weight": "high"
       },
@@ -1770,7 +1770,7 @@
       "id": "rel-d3783dffe448",
       "type": "IMPLEMENTED_BY_TOOL",
       "source": "mth.perf",
-      "target": "tool.matlab",
+      "target": "tool.numerical",
       "properties": {
         "weight": "high"
       },
@@ -1786,8 +1786,8 @@
     {
       "id": "rel-6ed8fa9c42c9",
       "type": "EXCHANGES_DATA_WITH",
-      "source": "tool.doors",
-      "target": "tool.catia",
+      "source": "tool.requirements",
+      "target": "tool.design3d",
       "properties": {
         "exchange_format": "ReqIF",
         "automated": true,
@@ -1805,8 +1805,8 @@
     {
       "id": "rel-0767c0c43def",
       "type": "EXCHANGES_DATA_WITH",
-      "source": "tool.catia",
-      "target": "tool.matlab",
+      "source": "tool.design3d",
+      "target": "tool.numerical",
       "properties": {
         "exchange_format": "STEP",
         "automated": false,
@@ -1824,8 +1824,8 @@
     {
       "id": "rel-6fb90503b39f",
       "type": "EXCHANGES_DATA_WITH",
-      "source": "tool.matlab",
-      "target": "tool.gitlab",
+      "source": "tool.numerical",
+      "target": "tool.repository",
       "properties": {
         "exchange_format": "CSV",
         "automated": true,
@@ -2672,7 +2672,7 @@
       "id": "rel-863268349420",
       "type": "USES_TOOL",
       "source": "act.archbaseline",
-      "target": "tool.catia",
+      "target": "tool.design3d",
       "properties": {
         "usage": "primary",
         "weight": "high"
@@ -2811,7 +2811,7 @@
       "id": "rel-6c03d5f7886b",
       "type": "USES_TOOL",
       "source": "act.dmsms_survey",
-      "target": "tool.doors",
+      "target": "tool.requirements",
       "properties": {
         "usage": "primary",
         "weight": "high"
@@ -2967,7 +2967,7 @@
       "id": "rel-20180ec6acbe",
       "type": "USES_TOOL",
       "source": "act.lru_redesign",
-      "target": "tool.catia",
+      "target": "tool.design3d",
       "properties": {
         "usage": "primary",
         "weight": "high"
@@ -3141,7 +3141,7 @@
       "id": "rel-538de18a5932",
       "type": "USES_TOOL",
       "source": "act.iface_analysis",
-      "target": "tool.catia",
+      "target": "tool.design3d",
       "properties": {
         "usage": "primary",
         "weight": "high"
@@ -3297,7 +3297,7 @@
       "id": "rel-7057839013ac",
       "type": "USES_TOOL",
       "source": "act.perf_trade",
-      "target": "tool.matlab",
+      "target": "tool.numerical",
       "properties": {
         "usage": "primary",
         "weight": "high"
@@ -3453,7 +3453,7 @@
       "id": "rel-a505ec53ce4a",
       "type": "USES_TOOL",
       "source": "act.perf_analysis",
-      "target": "tool.matlab",
+      "target": "tool.numerical",
       "properties": {
         "usage": "primary",
         "weight": "high"
@@ -3627,7 +3627,7 @@
       "id": "rel-b150d657b61a",
       "type": "USES_TOOL",
       "source": "act.weight_track",
-      "target": "tool.matlab",
+      "target": "tool.numerical",
       "properties": {
         "usage": "primary",
         "weight": "high"
@@ -3783,7 +3783,7 @@
       "id": "rel-4de6245d161c",
       "type": "USES_TOOL",
       "source": "act.cabin_redesign",
-      "target": "tool.catia",
+      "target": "tool.design3d",
       "properties": {
         "usage": "primary",
         "weight": "high"
@@ -3922,7 +3922,7 @@
       "id": "rel-8ac94c750f44",
       "type": "USES_TOOL",
       "source": "act.certbasis",
-      "target": "tool.doors",
+      "target": "tool.requirements",
       "properties": {
         "usage": "primary",
         "weight": "high"
@@ -4061,7 +4061,7 @@
       "id": "rel-3378e2d79d01",
       "type": "USES_TOOL",
       "source": "act.vplan",
-      "target": "tool.doors",
+      "target": "tool.requirements",
       "properties": {
         "usage": "primary",
         "weight": "high"
@@ -4200,7 +4200,7 @@
       "id": "rel-1f5324ec51d4",
       "type": "USES_TOOL",
       "source": "act.fmeca",
-      "target": "tool.matlab",
+      "target": "tool.numerical",
       "properties": {
         "usage": "primary",
         "weight": "high"

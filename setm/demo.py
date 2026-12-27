@@ -96,11 +96,11 @@ BUSINESS_PROCESSES: list[tuple[str, str, str, str]] = [
 
 TOOLS: list[dict[str, Any]] = [
     {
-        "id": "tool.cameo",
-        "name": "Cameo Systems Modeler",
+        "id": "tool.architecture",
+        "name": "Architecture modelling tool",
         "tool_type": "architecture_modelling",
-        "vendor": "Dassault Systemes",
-        "version": "2022x R2",
+        "vendor": "Commercial supplier",
+        "version": "12.1",
         "licence_model": "commercial_floating",
         "licence_count": 12,
         "qualification_status": "not_required",
@@ -108,11 +108,11 @@ TOOLS: list[dict[str, Any]] = [
         "admin": "per.novak",
     },
     {
-        "id": "tool.doors",
-        "name": "DOORS Next",
+        "id": "tool.requirements",
+        "name": "Requirements management tool",
         "tool_type": "requirements_management",
-        "vendor": "IBM",
-        "version": "7.0.2",
+        "vendor": "Commercial supplier",
+        "version": "7.0",
         "licence_model": "site_licence",
         "licence_count": 40,
         "qualification_status": "not_required",
@@ -120,11 +120,11 @@ TOOLS: list[dict[str, Any]] = [
         "admin": "per.mehta",
     },
     {
-        "id": "tool.zemax",
-        "name": "Zemax OpticStudio",
+        "id": "tool.optical",
+        "name": "Optical simulation tool",
         "tool_type": "simulation",
-        "vendor": "Ansys",
-        "version": "2023 R1",
+        "vendor": "Commercial supplier",
+        "version": "9.2",
         "licence_model": "commercial_node_locked",
         "licence_count": 2,
         "qualification_status": "in_qualification",
@@ -134,11 +134,11 @@ TOOLS: list[dict[str, Any]] = [
         "weight": "high",
     },
     {
-        "id": "tool.esatan",
-        "name": "ESATAN-TMS",
+        "id": "tool.thermal",
+        "name": "Thermal analysis tool",
         "tool_type": "simulation",
-        "vendor": "ITP Aero",
-        "version": "2021 sp1",
+        "vendor": "Commercial supplier",
+        "version": "5.1",
         "licence_model": "commercial_node_locked",
         "licence_count": 1,
         "qualification_status": "planned",
@@ -146,15 +146,15 @@ TOOLS: list[dict[str, Any]] = [
         "admin": "per.svensson",
     },
     {
-        "id": "tool.matlab",
-        "name": "MATLAB / Simulink",
+        "id": "tool.numerical",
+        "name": "Numerical analysis tool",
         "tool_type": "analysis",
-        "vendor": "MathWorks",
-        "version": "R2023b",
+        "vendor": "Commercial supplier",
+        "version": "10.4",
         "licence_model": "commercial_floating",
         "licence_count": 25,
         "qualification_status": "not_required",
-        "output_formats": ["CSV", "MAT"],
+        "output_formats": ["CSV", "XLSX"],
         "admin": "per.novak",
     },
     {
@@ -170,11 +170,11 @@ TOOLS: list[dict[str, Any]] = [
         "weight": "medium",
     },
     {
-        "id": "tool.gitlab",
-        "name": "GitLab",
+        "id": "tool.repository",
+        "name": "Configuration repository",
         "tool_type": "configuration_management",
-        "vendor": "GitLab Inc.",
-        "version": "16.x",
+        "vendor": "Commercial supplier",
+        "version": "16.0",
         "licence_model": "site_licence",
         "qualification_status": "not_required",
         "output_formats": ["JSON", "Turtle"],
@@ -185,28 +185,28 @@ TOOLS: list[dict[str, Any]] = [
 
 #: Tool chain: which tool hands data to which, and whether the hop is automated.
 TOOL_CHAIN: list[tuple[str, str, str, bool]] = [
-    ("tool.doors", "tool.cameo", "ReqIF", True),
-    ("tool.cameo", "tool.matlab", "XMI", False),
-    ("tool.zemax", "tool.matlab", "CSV", True),
-    ("tool.esatan", "tool.matlab", "CSV", False),
-    ("tool.matlab", "tool.budgettool", "CSV", True),
-    ("tool.budgettool", "tool.gitlab", "CSV", True),
+    ("tool.requirements", "tool.architecture", "ReqIF", True),
+    ("tool.architecture", "tool.numerical", "XMI", False),
+    ("tool.optical", "tool.numerical", "CSV", True),
+    ("tool.thermal", "tool.numerical", "CSV", False),
+    ("tool.numerical", "tool.budgettool", "CSV", True),
+    ("tool.budgettool", "tool.repository", "CSV", True),
 ]
 
 #: Which tool realises which method.
 METHOD_TOOLS: list[tuple[str, str]] = [
-    ("mth.mbse", "tool.cameo"),
+    ("mth.mbse", "tool.architecture"),
     ("mth.budget", "tool.budgettool"),
-    ("mth.optical", "tool.zemax"),
-    ("mth.thermal", "tool.esatan"),
-    ("mth.trade", "tool.matlab"),
+    ("mth.optical", "tool.optical"),
+    ("mth.thermal", "tool.thermal"),
+    ("mth.trade", "tool.numerical"),
 ]
 
 METHODS: list[tuple[str, str, str, str]] = [
-    ("mth.mbse", "MBSE architecture modelling", "SysML v2 system model", "Cameo Systems Modeler"),
+    ("mth.mbse", "MBSE architecture modelling", "SysML v2 system model", "Architecture modelling tool"),
     ("mth.budget", "Engineering budget accounting", "Mass/power/pointing budget roll-up", "Python, spreadsheet"),
-    ("mth.optical", "Optical performance simulation", "Physical-optics MTF simulation", "Zemax, MATLAB"),
-    ("mth.thermal", "Thermal analysis", "Reduced-node transient thermal model", "ESATAN-TMS"),
+    ("mth.optical", "Optical performance simulation", "Physical-optics MTF simulation", "Optical simulation tool, numerical analysis tool"),
+    ("mth.thermal", "Thermal analysis", "Reduced-node transient thermal model", "Thermal analysis tool"),
     ("mth.fmeca", "FMECA", "Failure modes, effects and criticality analysis", "Internal FMECA template"),
     ("mth.trade", "Trade study", "Weighted Pugh matrix with sensitivity check", "Internal trade template"),
 ]
@@ -227,12 +227,12 @@ ELEMENTS: list[tuple[str, str, str, str]] = [
     ("sys.icd_bus", "Payload-to-bus interface", "interface", "PL-IF-01"),
 ]
 
-REQUIREMENTS: list[tuple[str, str, str, str, str]] = [
-    ("req.gsd", "PL-REQ-0010", "The payload shall provide a ground sample distance of 0.5 m or better at nadir.", "system", "test"),
-    ("req.mtf", "PL-REQ-0011", "The imaging chain shall achieve an MTF of at least 0.15 at Nyquist.", "system", "analysis"),
-    ("req.mass", "PL-REQ-0020", "The payload mass shall not exceed 180 kg.", "system", "inspection"),
-    ("req.thermal", "PL-REQ-0030", "The focal plane shall be maintained at 253 K +/- 2 K in imaging mode.", "subsystem", "test"),
-    ("req.iface", "PL-REQ-0040", "The payload shall exchange science data over a SpaceWire link per the bus ICD.", "interface", "demonstration"),
+REQUIREMENTS: list[tuple[str, str, str, str, str, str]] = [
+    ("req.gsd", "PL-REQ-0010", "Ground sample distance", "The payload shall provide a ground sample distance of 0.5 m or better at nadir.", "system", "test"),
+    ("req.mtf", "PL-REQ-0011", "Imaging sharpness (MTF at Nyquist)", "The imaging chain shall achieve an MTF of at least 0.15 at Nyquist.", "system", "analysis"),
+    ("req.mass", "PL-REQ-0020", "Payload mass limit", "The payload mass shall not exceed 180 kg.", "system", "inspection"),
+    ("req.thermal", "PL-REQ-0030", "Focal plane temperature", "The focal plane shall be maintained at 253 K +/- 2 K in imaging mode.", "subsystem", "test"),
+    ("req.iface", "PL-REQ-0040", "Science data interface to the bus", "The payload shall exchange science data over a SpaceWire link per the bus ICD.", "interface", "demonstration"),
 ]
 
 RISKS: list[tuple[str, str, int, int]] = [
@@ -285,7 +285,7 @@ PARAMETER_LINKS: list[tuple[str, str]] = [
 ACTIVITIES: list[dict[str, Any]] = [
     {
         "id": "act.stakeholder",
-        "tools": ['tool.doors'],
+        "tools": ['tool.requirements'],
         "weight": "high",
         "name": "Consolidate stakeholder needs into payload requirements",
         "type": "requirements_definition",
@@ -303,7 +303,7 @@ ACTIVITIES: list[dict[str, Any]] = [
     },
     {
         "id": "act.sysreq",
-        "tools": ['tool.doors', 'tool.cameo'],
+        "tools": ['tool.requirements', 'tool.architecture'],
         "weight": "high",
         "name": "Derive and baseline payload system requirements",
         "type": "requirements_definition",
@@ -321,7 +321,7 @@ ACTIVITIES: list[dict[str, Any]] = [
     },
     {
         "id": "act.arch",
-        "tools": ['tool.cameo'],
+        "tools": ['tool.architecture'],
         "weight": "high",
         "name": "Define payload architecture and interfaces",
         "type": "architecture_definition",
@@ -339,7 +339,7 @@ ACTIVITIES: list[dict[str, Any]] = [
     },
     {
         "id": "act.budgets",
-        "tools": ['tool.budgettool', 'tool.matlab'],
+        "tools": ['tool.budgettool', 'tool.numerical'],
         "weight": "high",
         "name": "Maintain mass, power and pointing budgets",
         "type": "analysis",
@@ -357,7 +357,7 @@ ACTIVITIES: list[dict[str, Any]] = [
     },
     {
         "id": "act.opttrade",
-        "tools": ['tool.zemax', 'tool.matlab'],
+        "tools": ['tool.optical', 'tool.numerical'],
         "weight": "high",
         "name": "Trade study: telescope configuration",
         "type": "trade_study",
@@ -375,7 +375,7 @@ ACTIVITIES: list[dict[str, Any]] = [
     },
     {
         "id": "act.mtf",
-        "tools": ['tool.zemax', 'tool.matlab'],
+        "tools": ['tool.optical', 'tool.numerical'],
         "weight": "high",
         "name": "End-to-end MTF and radiometric performance analysis",
         "type": "analysis",
@@ -393,7 +393,7 @@ ACTIVITIES: list[dict[str, Any]] = [
     },
     {
         "id": "act.thermal",
-        "tools": ['tool.esatan'],
+        "tools": ['tool.thermal'],
         "weight": "high",
         "name": "Focal plane thermal control analysis",
         "type": "analysis",
@@ -411,7 +411,7 @@ ACTIVITIES: list[dict[str, Any]] = [
     },
     {
         "id": "act.structure",
-        "tools": ['tool.matlab'],
+        "tools": ['tool.numerical'],
         "weight": "medium",
         "name": "Preliminary structural sizing and modal analysis",
         "type": "analysis",
@@ -429,7 +429,7 @@ ACTIVITIES: list[dict[str, Any]] = [
     },
     {
         "id": "act.icd",
-        "tools": ['tool.cameo'],
+        "tools": ['tool.architecture'],
         "weight": "high",
         "name": "Agree payload-to-bus interface control document",
         "type": "interface_definition",
@@ -447,7 +447,7 @@ ACTIVITIES: list[dict[str, Any]] = [
     },
     {
         "id": "act.fmeca",
-        "tools": ['tool.matlab'],
+        "tools": ['tool.numerical'],
         "weight": "medium",
         "name": "Payload FMECA and critical items list",
         "type": "analysis",
@@ -465,7 +465,7 @@ ACTIVITIES: list[dict[str, Any]] = [
     },
     {
         "id": "act.vplan",
-        "tools": ['tool.doors'],
+        "tools": ['tool.requirements'],
         "weight": "high",
         "name": "Build the payload verification plan and matrix",
         "type": "verification",
@@ -483,7 +483,7 @@ ACTIVITIES: list[dict[str, Any]] = [
     },
     {
         "id": "act.pdrpack",
-        "tools": ['tool.gitlab'],
+        "tools": ['tool.repository'],
         "weight": "high",
         "name": "Assemble and run the PDR data package",
         "type": "review",
@@ -596,19 +596,19 @@ def build_demo(ontology: Ontology) -> GraphDocument:
         link("IMPLEMENTED_BY_TOOL", method_id, tool_id)
     for source, target, fmt, automated in TOOL_CHAIN:
         link("EXCHANGES_DATA_WITH", source, target, exchange_format=fmt, automated=automated)
-    link("GOVERNED_BY", "tool.gitlab", "bp.config")
-    link("PRESCRIBES", "bp.config", "tool.gitlab")
+    link("GOVERNED_BY", "tool.repository", "bp.config")
+    link("PRESCRIBES", "bp.config", "tool.repository")
 
     for node_id, name, level, pbs in ELEMENTS:
         node(node_id, "SystemElement", name=name, element_level=level, pbs_code=pbs)
     for child in ("sys.tele", "sys.focal", "sys.thermal", "sys.electronics", "sys.icd_bus"):
         link("PART_OF", child, "sys.payload")
 
-    for node_id, requirement_id, statement, level, method in REQUIREMENTS:
+    for node_id, requirement_id, name, statement, level, method in REQUIREMENTS:
         node(
             node_id,
             "Requirement",
-            name=statement[:70],
+            name=name,
             requirement_id=requirement_id,
             statement=statement,
             level=level,

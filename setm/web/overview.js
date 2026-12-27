@@ -1,26 +1,75 @@
-// The landing page: what a chief engineer or an executive needs in one screen.
+// Home: what to do next, and where the project stands.
 //
-// Four blocks, each answering one question -- is it healthy, what is off target,
-// which gate is at risk, what are the top risks. Everything here is already in
-// the KPI report or the loaded graph, so this page adds no new API surface; its
-// job is ordering and emphasis, not new numbers. The problems lead: the KPI tab
-// still holds the full set for anyone who wants it.
+// A new project gets a short list of next steps instead of a score, because a
+// score of nothing means nothing. Once there is something to measure, each block
+// answers one question -- is it healthy, what is off target, which gate is at
+// risk, what are the top risks -- and the problems lead. The full set of
+// measures is under Reports.
 
 import { h } from './forms.js';
+import { inSentence, plural } from './model.js';
 import { bar, collectGaps, pageHead } from './views.js';
 
 const BAND_WORD = { good: 'on track', watch: 'needs attention', poor: 'off target' };
 //: Worst first. The whole point of this page is that bad news is not buried.
 const BAND_RANK = { poor: 0, watch: 1, good: 2, unknown: 3 };
 
-export function renderOverview(container, report, risks, actions) {
+/**
+ * What to do next in a project that is still taking shape, in the order that
+ * works: say why, say what must be true, plan the work, then who and when.
+ * A step for something the project's ontology does not have is left out.
+ *
+ * @returns [{id, title, why, done, count, total, button, type, relation}]
+ */
+export function nextSteps({ ontology, counts, rules, report }) {
+  const roles = ontology.roles || {};
+  const has = (role) => ontology.node_types[roles[role]] && roles[role];
+  const steps = [];
+  const add = (role, why) => {
+    const type = has(role);
+    if (!type) return;
+    const many = inSentence(plural(ontology.node_types[type].label));
+    const count = counts.get(type) || 0;
+    steps.push({ id: role, title: `Add ${many}`, why, type, done: count > 0, count, button: `Add ${many}` });
+  };
+  add('objective', 'What the project has to achieve. Everything else is there to support one of these.');
+  add('requirement', 'What must be true of the result, so you can later show that it is.');
+  add('activity', 'The work itself. Each piece should support an objective or prove a requirement.');
+
+  const kpis = new Map((report.kpis || []).map((k) => [k.id, k]));
+  const link = (relationRole, kpiId, title, why, button) => {
+    const rule = rules.find((r) => r.relation_role === relationRole);
+    if (!rule) return;
+    const kpi = kpis.get(kpiId);
+    steps.push({
+      id: relationRole, title, why, type: rule.type, relation: rule.relation,
+      // Done at the target the KPI sets, not at perfection: a large project never has none missing.
+      done: rule.total > 0 && (rule.missing === 0 || (kpi?.available && kpi.target !== null && kpi.value >= kpi.target)),
+      count: rule.total - rule.missing, total: rule.total, waiting: rule.total === 0, button,
+    });
+  };
+  link('responsible', 'activity_ownership', 'Say who is responsible', 'One named person for each activity.', 'Assign people');
+  link('delivers_at', 'milestone_anchoring', 'Give each activity a milestone', 'The gate it has to be ready for.', 'Set milestones');
+  return steps;
+}
+
+/**
+ * @param data    {report, risks, steps, showSteps}
+ * @param actions {onOpen(id), onStep(step), onHideSteps(), onReports()}
+ */
+export function renderOverview(container, { report, risks, steps, showSteps }, actions) {
+  const empty = !report.health_score || report.health_score.value === null;
   container.replaceChildren(
     pageHead(
-      report.project?.name || 'Programme overview',
-      'Where the programme stands right now, measured from the graph itself. Every number links '
-      + 'to the elements behind it.',
+      report.project?.name || 'Your project',
+      empty
+        ? 'Nothing is in this project yet. These steps build it up in the order that works best.'
+        : 'Where the project stands right now. Click anything to see what is behind it.',
     ),
   );
+  const pending = steps.some((s) => !s.done);
+  if (steps.length && (empty || (pending && showSteps))) container.append(stepsBlock(steps, empty, actions));
+  if (empty) return;
 
   const measured = (report.kpis || []).filter((k) => k.available);
   const offTarget = measured
@@ -29,8 +78,36 @@ export function renderOverview(container, report, risks, actions) {
 
   container.append(healthBlock(report, measured, offTarget));
   container.append(attentionBlock(offTarget, measured.length, actions));
-  container.append(gateBlock(report.breakdowns?.by_milestone || [], actions));
+  const milestones = report.breakdowns?.by_milestone || [];
+  if (milestones.length) container.append(gateBlock(milestones, actions));
   if (risks.length) container.append(riskBlock(risks, actions));
+}
+
+function stepsBlock(steps, empty, actions) {
+  const next = steps.find((s) => !s.done && !s.waiting) || steps.find((s) => !s.done);
+  const done = steps.filter((s) => s.done).length;
+  return h('div', { class: 'card steps', id: 'next-steps' }, [
+    h('div', { class: 'card-head' }, [
+      h('h3', { text: 'Next steps' }),
+      h('span', { class: 'muted', text: `${done} of ${steps.length} done` }),
+      empty ? null : h('button', { class: 'link', style: 'margin-left:auto', id: 'steps-hide', text: 'Hide', onClick: actions.onHideSteps }),
+    ]),
+    h('ol', { class: 'step-list' }, steps.map((step, index) => h('li', {
+      class: `step${step.done ? ' done' : ''}${step === next ? ' next' : ''}`, 'data-step': step.id,
+    }, [
+      h('span', { class: 'step-mark', 'aria-hidden': 'true', text: step.done ? '✓' : index + 1 }),
+      h('div', { class: 'step-main' }, [
+        h('div', { class: 'step-title', text: step.title }),
+        h('div', { class: 'step-why', text: step.why }),
+      ]),
+      h('span', { class: 'step-count muted', text: step.total === undefined ? (step.count || '') : (step.total ? `${step.count} of ${step.total}` : '') }),
+      h('button', {
+        class: `btn${step === next ? ' btn-primary' : ''}`, disabled: Boolean(step.waiting),
+        title: step.waiting ? 'Add some activities first' : undefined,
+        text: step.done ? 'Open' : step.button, onClick: () => actions.onStep(step),
+      }),
+    ]))),
+  ]);
 }
 
 /** The headline: one number, and what it means in words. */
@@ -95,7 +172,8 @@ function attentionBlock(offTarget, measuredCount, actions) {
   const onTarget = measuredCount - offTarget.length;
   if (onTarget > 0) {
     card.append(h('p', { class: 'ov-ontarget' }, [
-      `${onTarget} other measure${onTarget === 1 ? '' : 's'} on target — see the KPIs tab for the full set.`,
+      `${onTarget} other measure${onTarget === 1 ? ' is' : 's are'} on target. `,
+      h('button', { class: 'link', text: 'See them all', onClick: actions.onReports }),
     ]));
   }
   return card;

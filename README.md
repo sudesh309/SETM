@@ -49,9 +49,15 @@ setm demo                 # build the worked example
 setm serve --open
 ```
 
-Then open <http://127.0.0.1:8765>. It lands on **Overview** — health score, what is below
-target, gate readiness and the top risks on one screen — with the working views along the top and
-Ontology / System / Settings behind the gear.
+Then open <http://127.0.0.1:8765>. It starts on the **start page** with nothing open: create a
+project, open one from the list (the demo is there), or load a worked example or a file as a
+new project. `setm serve ./data/project.json` skips the start page and opens that project straight
+away.
+
+A project opens on **Home**. A new one shows the next steps; once there is something to measure it
+adds the health score, what is below target, gate readiness and the top risks. Everything else is
+in the menu on the left, and the project name at the top leads to its details and to other
+projects.
 
 **Windows note:** if `setm` isn't found after install, use `python -m setm` in
 its place -- but do this *after* `pip install -e .`, not instead of it. Without
@@ -77,7 +83,7 @@ architecture baseline of OAD/OPD/OSD deliverables and a real system-element
 breakdown). Build it with:
 
 ```bash
-setm demo --example modification --force        # replaces the demo above, so `setm serve` shows it
+setm demo --example modification --force        # replaces the demo above (same file on the start page)
 setm demo --example modification json:./data/modification.json   # or keep both side by side
 ```
 
@@ -92,9 +98,10 @@ You can also import the ready-made file directly:
 setm import examples/modification-programme.json
 ```
 
-or load it without leaving the browser: open **Settings** in the running app and use the
-"Worked examples" card. The "Load a project file" card beside it opens any JSON graph SETM has
-exported, replacing the current project or merging into it.
+or load it without leaving the browser: on the start page, pick it under **Or start from
+something** and it opens as a project of its own — nothing you have is replaced. **Import file…** beside it does the same for
+any JSON graph SETM has exported. To read a file *into* the open project instead (replacing or
+merging), use the "Import into this project" card in **Settings**.
 
 ### Where the graph lives
 
@@ -121,66 +128,122 @@ reload rather than silently winning.
 
 ## What you get
 
-**Graph view** — the whole project as a navigable network. Filter by element
-type or by which *question* a relation answers; select an element to see its
-traceability grouped by who / when / why / how / what, plus the gaps the
-ontology says it is missing.
+**A menu that follows your project** — Home, then one list per element type under the question it
+answers: **Why · What · How · Who · When**. Each shows how many there are, and a dot where links
+that matter are missing. Below them are Trace, Reports and Setup. A type you add yourself appears
+by itself. **Search** at the top (or `/`) finds anything by name, ID or content.
 
-**Milestones** — what each gate is waiting on, with readiness and status mix.
+**Lists** — where the work happens, mostly without a dialog:
 
-**Workload** — who owns what, split by the gate they owe it to.
+- **Add** by typing a name and pressing Enter, then the next one. *With details…* opens the form.
+- **Change** a name (✎ or F2) or a status in the row. Sort by any column, filter, or show only the
+  rows with missing links.
+- **Missing links** are flagged only where a KPI counts them — an objective without supporting
+  work, a requirement nobody verifies, an activity without an owner, a milestone or a process, a
+  risk nobody mitigates. Clicking one opens the link dialog, already filled in.
+- **Click a row** for its details: links grouped by question, what is missing, every field, what
+  depends on it, and its history.
 
-**Tools** — the engineering tool chain: who administers each tool, what depends
-on it, whether its qualification is settled, and every hop where data is re-keyed
-by hand between one tool and the next.
+**Linking reads as a sentence** — *Noise below 70 dB* **is verified by** *Measure cabin noise*. You
+start from either end, only what makes sense is offered, and if the other element does not exist
+yet you create it right there. Where only one is allowed (one responsible person, one milestone),
+it says which one it replaces.
 
-**KPIs** — measured from the graph, so they cannot drift from the plan
-(details below).
+**Map** — the second view of any list, and of the whole project. Every element is a card in its
+Why/What/How/Who/When column. There are no lines until you ask: hover a card to see its links,
+click it to **focus** on it and its neighbours (one step or two), each saying how it is linked.
+**Back** retraces your steps.
 
-**Ontology** — browse the vocabulary, reload it after an edit, export it as OWL.
+**Undo and redo** — the last 100 changes, from the buttons at the top or with `Ctrl+Z` and
+`Ctrl+Shift+Z`. Deleting happens at once and offers **Undo** in the message. The history is kept
+in memory and shared by everyone on the same server; it starts afresh when a project is opened,
+reloaded or imported into, or when its types change.
 
-**System** — storage health, validation, and live application performance.
+**Trace** — *Connections* shows how two elements lead to each other, shortest way first and each
+step in words. *Coverage* is a grid of any two related types, starting with requirements against
+activities: what is covered, what is not, and a click on an empty square to link the two. It
+counts direct links only.
 
-**Settings** — every setting the tool reads at startup, editable in the browser
-and written back to `setm.toml`. See below.
+**Reports** — the **KPIs**, measured from the links so they cannot drift from the plan (details
+below); **Milestones**, what each gate is waiting on; **Workload**, who owns what and for which
+gate; and **Tools**, the tool chain with its owners, its qualification, and every hop where data
+is re-keyed by hand. A single element also exports as a web page for a review pack, as Markdown or
+as JSON, from **Report…** in its details.
 
-**Reports** — any element exports as a self-contained web page (for a review
-pack), Markdown (for a minute or a merge request) or JSON. It carries the
-properties, the traceability grouped by question, the gaps the ontology expects
-filled, the impact and the provenance.
+**Setup** — *Projects*; *Types & relations*, what this project can hold and the shared library it
+came from (see below); *Settings*, every setting the tool reads at startup, editable in the browser
+and written back to `setm.toml`; and *System*, for storage health, validation and live performance.
 
-## Projects: create one in the interface, with the vocabulary it needs
+| Key | Does |
+|---|---|
+| `/` | search |
+| `N` | add to the list you are in |
+| `E`, `L` | edit or link the element that is open |
+| `F2`, `Enter`, `Delete`, `↑` `↓` | rename, open, delete and move, in a list |
+| `Ctrl+Z`, `Ctrl+Shift+Z`, `Ctrl+S` | undo, redo, save |
+| `Esc` | close the dialog, or the details |
 
-Click the **project name** at the top left for the **Projects** list: every project, with Open, and
-**+ New project**. The new-project dialog asks for:
+## Projects: start blank, create, open, load
 
-- the project's name, programme, phase and chief engineer;
-- how to store it (a JSON file, or SQLite for a large project);
-- its **configuration** — which element types and relations the project uses.
+The app starts with nothing open. The **start page** has three parts:
 
-| Configuration | What it holds |
+- **Create a new project** — one short form (below).
+- **Or start from something** — a worked example, or a SETM JSON file, each as a *new* project.
+- **Your projects** — the ones in `./data/projects/` (the `projects_dir` setting), the configured
+  project file, and the ones opened recently, most recent first.
+
+A new project needs a **name** and a starting point:
+
+| Start with | What it holds |
 |---|---|
 | **Light** (the default) | The essentials: Objective, Requirement, Risk, Activity, Deliverable, Person, Work package and Milestone, with the 15 relations between them. Right for a small team or a first project. |
-| **Full** | Every element type and relation in the ontology: processes, methods, tools and data exchange, system architecture, parameters and assumptions. Types added to the ontology later appear automatically. |
-| **Custom** | Start from either and tick exactly what the project needs. Ticking a type brings along the relations it makes possible; a relation whose ends are both switched off is greyed out, with the reason shown. |
+| **Full** | Everything in the shared library: processes, methods, tools and data exchange, system architecture, parameters and assumptions too. |
+| **Choose types…** | Tick exactly what the project needs. Ticking a type brings along the relations it makes possible; a relation with an end that is switched off is greyed out, with the reason shown. |
 
-Everything follows from that choice:
-- the forms and relation picker;
-- the Graph filters, the Tree and the Ontology page;
-- validation;
-- the KPIs, where one that needs a switched-off concept shows as unavailable rather than failing.
+Under **Choose types…** you can also **add your own**: element types and relations only this
+project needs, e.g. a *Test rig* type with a *rig class* field and a *tested on* relation from SE
+activity. A new type has a name and description already; you add the question it answers, a colour
+and more fields (text, number, date, yes/no, link or a choice from a list, each optionally
+required). All of this can be changed later. Programme, phase, chief engineer, description and how
+the project is stored (a file, or a database for a large one) are optional, under **More details**.
 
-To change a project's configuration later, open **Ontology** from the gear menu and click
-**Customise…** on *This project's configuration*. Anything that already has elements stays on — the
-server refuses to switch it off, so nothing can be stranded.
+Home then lists the **next steps**: add objectives, requirements and activities, say who is
+responsible, and give each activity a milestone. Each step shows how far along it is and has a
+button that takes you there. Steps the project has no types for are left out.
 
-Projects created this way live in `./data/projects/` (the `projects_dir` setting), one file each.
-The configuration is saved inside the project itself, so it moves with the project's data to any
-storage backend, through export and import, and into Git history.
+Everything follows from the project's own types: the menu, the forms, what can be linked,
+validation and the KPIs. A KPI that has nothing to measure says so instead of failing.
 
-The two presets are defined in the ontology file, under `profiles:`, so a methods team can change
-what "Light" means. That affects only projects created afterwards, never existing ones. The command
-line has the same choice: `setm init … --profile light`.
+## Types & relations: this project's, and the shared library
+
+Under **Types & relations** in the menu. The files, the API and the command line call these the
+*project ontology* and the *master ontology*.
+
+- The **shared library** is the organisation's common vocabulary. SETM keeps it in
+  `./data/ontologies/master.json` (the `master_ontology` setting). Until something is first copied
+  into it, it is the ontology file SETM ships with, which is never written to.
+- **This project's types** are the project's own copy — what it chose from the library plus what
+  it added. The copy is saved inside the project, so it moves with the data to any storage
+  backend, through export and import, and into Git history. A project made before this existed
+  gets a snapshot of the library (restricted to its Light/Full choice) when it is opened.
+
+The two change independently and are brought in step only when you choose. The page has three tabs:
+
+- **This project's types** — each type and relation badged *same as library*, *only here* or
+  *changed*. Add, edit or remove one, or **Add from library…**. Removing or changing something the
+  project's elements still use is refused, with the reason, so nothing is stranded.
+- **Shared library** — what it holds, its version and file, reload after an edit outside SETM,
+  download.
+- **Differences** — every difference, down to individual fields. Tick some and **Copy to
+  library →** or **← Copy to project**. A preview says what comes along — a relation brings the
+  types at its ends, a type its parent — and what is kept. Copying to the library saves the file
+  with a new version number; other projects take the change only when they copy it themselves.
+
+After an update of SETM, a project keeps the wording it was created with, so relations that were
+reworded in the shipped library show up here as *changed* until you copy them.
+
+The Light and Full presets are defined in the ontology file, under `profiles:`, so a methods team
+can change what "Light" means. The command line has the same choice: `setm init … --profile light`.
 
 ## Command line
 
@@ -188,7 +251,8 @@ Everything the interface does is scriptable, which is the point of
 `setm validate` and `setm kpi --fail-under` as CI gates.
 
 ```bash
-setm serve json:./data/project.json     # web interface
+setm serve                              # web interface, on the start page
+setm serve json:./data/project.json     # ...or straight into one project
 setm init  sqlite:./data/project.db --name "HALO-2" --chief-engineer "A. Okonkwo"
 setm init  json:./data/rig.json --name "Test rig" --profile light   # Light configuration
 setm info                               # storage, ontology and graph status
@@ -247,9 +311,11 @@ Adding a backend is one file implementing `load()` and `save()` — see
 
 `ontologies/aerospace-se-core.yaml` — not the application code — defines what a
 project may contain: the element types, their properties, the legal relations
-and their cardinality. A methods-and-tools team owns it. Edit it, hit **Reload
-from disk**, and the forms, the validation, the RDF export and the KPIs all
-follow immediately.
+and their cardinality. A methods-and-tools team owns it. It is the starting
+point of the shared library; the forms, the validation, the RDF export and the
+KPIs all follow whatever a project's own copy says. After editing the library
+outside SETM, **Reload from file** under *Types & relations* picks it up, and
+each project takes the change from **Differences** when it chooses to.
 
 ```yaml
 node_types:
@@ -267,7 +333,8 @@ node_types:
 edge_types:
   DELIVERS_AT:
     label: delivers at
-    question: when          # drives the traceability panel and the KPI engine
+    inverse_label: receives   # how it reads from the milestone's side
+    question: when          # groups it in the details panel, drives completeness
     domain: [Activity, Deliverable]
     range:  [Milestone]
     cardinality: many_to_one
@@ -275,8 +342,8 @@ edge_types:
 
 Three things make this work without code changes:
 
-- **`question`** on each relation is what groups the inspector panel and tells
-  the completeness check which links an element is missing.
+- **`question`** on each relation is what groups an element's links and tells
+  the completeness check which questions it leaves open.
 - **`roles`** maps semantic names (`activity`, `milestone`, `responsible`) onto
   your type names, so the generic KPI engine finds your concepts even if you
   rename everything. A role that is absent just makes its KPI report
@@ -292,7 +359,7 @@ Tailor per programme without forking the core file — see
 setm serve json:./data/p.json --ontology ./ontologies/example-programme-overlay.yaml
 ```
 
-The ontology also exports as OWL, so the vocabulary can be handed to Protégé, a
+The ontology also exports as OWL, so the vocabulary can be handed to an ontology editor, a
 SHACL validator or a triple store:
 
 ```bash
@@ -349,15 +416,14 @@ become unimportant; an engineer has to decide something is low weight.
 
 Weight is not decoration. It:
 
-- **thickens the relation** in the graph, so the load-bearing links stand out;
-- **filters** the view — hide low and medium to see only what the programme
+- **filters** the map — hide low and medium to see only what the programme
   said matters;
 - **orders every gap list**, so a red KPI leads with the heaviest offenders;
 - drives its own KPI, **high-weight activities fully traced**, which is the one
   most worth putting on a gate slide: it is a gap the programme itself called
   important.
 
-It reaches all 27 relation types through `default_properties` in the ontology,
+It reaches all 30 relation types through `default_properties` in the ontology,
 since relations have no inheritance of their own:
 
 ```yaml
@@ -390,7 +456,7 @@ model and the analysis drift apart. SETM counts them
 
 Two separate things, both live.
 
-**Project KPIs** (`/api/kpi`, the KPIs page) are queries over the graph, so
+**Project KPIs** (`/api/kpi`, under Reports) are queries over the graph, so
 they measure the plan rather than a status report about the plan. Each carries a
 target, a good/watch/poor band, and the specific elements responsible — click a
 red number to get the list:
@@ -401,9 +467,10 @@ red number to get the list:
 `high_weight_traceability`, `traceability_completeness`, `orphan_rate`,
 `dependency_cycles` — plus per-gate readiness, per-person workload,
 per-work-package health, the tool chain and the weight distribution. The overall
-health score is the mean attainment of every measurable KPI against its target.
+health score is the mean attainment of every measurable KPI against its target;
+an empty project has no score rather than a bad one.
 Targets are programme-specific, so every one of them is editable on the Settings
-page and applies to the dashboard, the API and the `--fail-under` CI gate alike.
+page and applies to the interface, the API and the `--fail-under` CI gate alike.
 
 **Application performance** (`/api/kpi/app`, the System page) is measured inside
 the server: request and storage latency with p50/p95/p99, error rates, graph
@@ -415,23 +482,29 @@ curl localhost:8765/metrics     # Prometheus text format
 
 ## HTTP API
 
-`GET /api/routes` lists everything. The essentials:
+`GET /api/routes` lists everything. Until a project is open, the project routes answer
+`409 No project is open`. The essentials:
 
 ```
 GET    /api/graph?type=Activity&q=thermal
-POST   /api/nodes                      PATCH/DELETE /api/nodes/{id}
-POST   /api/edges                      PATCH/DELETE /api/edges/{id}
+POST   /api/nodes                      PATCH/DELETE /api/nodes/{id}     # POST takes an optional link
+POST   /api/edges                      PATCH/DELETE /api/edges/{id}     # PATCH: type, source, target, properties
+POST   /api/undo                       POST /api/redo                   # {change?} — 409 if something newer happened
 GET    /api/edges/allowed?source_type=Activity     # what the ontology permits
 GET    /api/nodes/{id}/trace           # who/when/why/how/what + gaps
 GET    /api/nodes/{id}/context?depth=2
 GET    /api/nodes/{id}/impact?direction=out
 GET    /api/nodes/{id}/report?format=html|md|json[&download=1]
-GET    /api/paths?source=…&target=…
+GET    /api/paths?source=…&target=…&directed=false   # how two elements connect
+GET    /api/gaps                       # missing links the KPIs count
+GET    /api/coverage?rows=Requirement&columns=Activity
 GET    /api/kpi  |  /api/kpi/app  |  /api/validate  |  /metrics
 GET    /api/settings                   PATCH /api/settings
 POST   /api/settings/test-storage      POST  /api/settings/reopen
 GET    /api/projects                   POST  /api/projects   POST /api/projects/open
-GET    /api/project/configuration      PUT   /api/project/configuration
+GET    /api/ontologies                 GET   /api/ontologies/master
+GET    /api/ontologies/compare         POST  /api/ontologies/merge {direction, items, dry_run}
+POST   /api/project/ontology/element-types|relations     PUT/DELETE …/{name}
 GET    /api/export?format=json|ttl|owl|csv         POST /api/import
 ```
 
@@ -478,17 +551,17 @@ Layered, each depending only on the one below, which is why a backend or a KPI
 is a small isolated change:
 
 ```
-setm/web/          vanilla JS: canvas graph, ontology-driven forms, dashboards
+setm/web/          vanilla JS: menu, lists, map, details, linking, trace, reports — no build step
 setm/api/          route table (routes.py) + stdlib server (server.py) + ASGI (asgi.py)
                    + one security layer both servers share (security.py)
 setm/config.py     settings, their provenance, and the settings-page metadata
 setm/workspace.py  ties ontology + storage + graph together; autosave
 setm/report.py     single-element reports as HTML, Markdown or JSON
 setm/kpi/          project KPIs (metrics.py) and app telemetry (telemetry.py)
-setm/graph/        indexed store (store.py), traversal (query.py), accel hook (_fastpath.py)
+setm/graph/        indexed store (store.py), undo/redo (history.py), traversal (query.py), accel hook
 setm/storage/      pluggable backends behind one ABC + a URI registry
 setm/serialize/    Turtle/OWL reader+writer, spreadsheet tables
-setm/ontology/     schema, loader (inheritance, overlays), validator
+setm/ontology/     schema, loader (inheritance, overlays), validator, master/project, compare
 setm/model.py      Node, Edge, GraphDocument — plain dataclasses
 ```
 
@@ -531,9 +604,9 @@ downloading the whole graph again. The before/after measurements, and how
 correctness was checked, are in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#11-performance).
 
-Repulsion in the browser layout uses spatial binning rather than all-pairs, and
-labels are placed greedily with collision rejection, so a dense graph stays
-legible. Two costs are pinned by tests rather than left to drift. Cardinality is
+Long lists show 200 rows at a time and the coverage grid its first 200 rows and
+100 columns, always saying what is left out, so a large project stays quick in
+the browser. Two costs are pinned by tests rather than left to drift. Cardinality is
 enforced against the two endpoints' own indices rather than by rescanning the
 edge type — the difference between 0.7 s and 15 s on that import. And
 traceability completeness, which four KPIs need, is computed once per activity
@@ -555,10 +628,11 @@ For a much larger programme:
 
 ```bash
 pip install -e '.[dev]'
-pytest                      # 339 tests
+pytest                      # 421 tests
 ```
 
 Covering ontology inheritance and validation, graph mutation and traversal,
+undo and redo of every kind of change,
 lossless round-trips through every file backend and exchange format, the full
 API surface, KPI computation, the CLI, the HTTP server end to end, the security
 layer against a live server (`test_security.py`), and each performance
@@ -589,6 +663,6 @@ the organisation's configuration management behind it.
 
 Sensible next steps: multi-user write concurrency beyond the compare-and-swap
 GitLab gives (the in-memory graph is still single-writer), a diff view between
-two commits of the graph, and importers for DOORS/Jama and SysML v2 — the
+two commits of the graph, and importers for requirements management tools and SysML v2 — the
 `Tool` type now gives those importers somewhere to record which tool the data
 came from.

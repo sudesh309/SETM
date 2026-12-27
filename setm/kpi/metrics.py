@@ -120,8 +120,9 @@ def compute_kpis(store: GraphStore, *, targets: dict[str, float] | None = None) 
     completeness_by_id = {a.id: completeness(store, a.id) for a in activities}
 
     # -- 1. Why: objectives actually supported by work ----------------------
-    if objective_type and supports:
-        objectives = store.nodes_of_type(objective_type)
+    objectives = store.nodes_of_type(objective_type) if objective_type else []
+    # Work with no objective behind it scores 0; an empty project is not scored.
+    if supports and (objectives or activities):
         unsupported = [o for o in objectives if not store.has_edge(o.id, supports, direction="in")]
         kpis.append(
             _kpi(
@@ -198,8 +199,8 @@ def compute_kpis(store: GraphStore, *, targets: dict[str, float] | None = None) 
         kpis.append(_kpi("process_linkage", "Activities linked to an SE process", None, available=False))
 
     # -- 5. Verification coverage -------------------------------------------
-    if requirement_type and verifies:
-        requirements = store.nodes_of_type(requirement_type)
+    requirements = store.nodes_of_type(requirement_type) if requirement_type else []
+    if requirements and verifies:
         unverified = [r for r in requirements if not store.has_edge(r.id, verifies, direction="in")]
         kpis.append(
             _kpi(
@@ -211,6 +212,8 @@ def compute_kpis(store: GraphStore, *, targets: dict[str, float] | None = None) 
                 detail={"total": len(requirements), "unverified": [_ref(r, ("weight",)) for r in _by_weight(ontology, unverified)[:100]]},
             )
         )
+    else:
+        kpis.append(_kpi("verification_coverage", "Requirements with a verification activity", None, available=False))
 
     # -- 6. Tools: the engineering chain ------------------------------------
     tool_type = ontology.node_role("tool")
@@ -357,7 +360,7 @@ def compute_kpis(store: GraphStore, *, targets: dict[str, float] | None = None) 
         "project": store.project.to_dict(),
         "generated_from_revision": store.revision,
         "kpis": kpis,
-        "health_score": _health_score(kpis),
+        "health_score": _health_score(kpis if store.node_count else []),
         "breakdowns": {
             "by_milestone": milestone_load(store),
             # Bounded here rather than in workload(): a report is a summary,
