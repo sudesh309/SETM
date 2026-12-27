@@ -770,7 +770,7 @@ def list_edges(workspace: Workspace, request: Request) -> Response:
 
 @router.route("GET", "/api/edges/allowed")
 def allowed_edges(workspace: Workspace, request: Request) -> Response:
-    """Which relations the ontology permits -- drives the UI's relation picker."""
+    """Which relations the ontology permits from, to or between element types."""
     ontology = workspace.ontology
     source_type = request.get("source_type")
     target_type = request.get("target_type")

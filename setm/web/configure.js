@@ -1,9 +1,9 @@
 // Project configuration: which element types and relations a project uses.
 //
-// Used by the new-project wizard to choose from the master ontology. It is
-// generated from GET /api/ontologies/catalogue: the presets (Light, Full) come
-// from the master ontology file, and so does the catalogue of types and
-// relations, so a tailored master produces a tailored picker.
+// Used by the new-project form to choose from the shared library (the master
+// ontology). It is generated from GET /api/ontologies/catalogue: the presets
+// (Light, Full) and the catalogue both come from the library, so a tailored
+// library produces a tailored picker.
 
 import { h } from './forms.js';
 

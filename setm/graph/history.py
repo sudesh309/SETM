@@ -12,6 +12,7 @@ old copies may no longer fit what is loaded.
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -22,6 +23,10 @@ from ..model import Edge, Node, Provenance
 #: How many changes can be undone. Copies are small, so this bounds memory
 #: during a bulk import rather than what a person would ever step back through.
 HISTORY_LIMIT = 100
+
+#: Numbers changes across every store in this process, so the number of a change
+#: in one project can never name a different change in the next one opened.
+_change_ids = itertools.count(1)
 
 #: What a change touched: ("node", id), ("edge", id) or ("project", "").
 Key = tuple[str, str]
@@ -83,11 +88,9 @@ class History:
         self.limit = limit
         self._undo: list[Change] = []
         self._redo: list[Change] = []
-        self._next_id = 1
 
     def record(self, change: Change) -> None:
-        change.id = self._next_id
-        self._next_id += 1
+        change.id = next(_change_ids)
         self._undo.append(change)
         del self._undo[: -self.limit]
         self._redo.clear()

@@ -59,7 +59,7 @@ flowchart TB
         config["config.py<br/>settings and their provenance"]
         report["report.py<br/>single-element reports"]
         kpi["kpi/metrics.py · kpi/telemetry.py"]
-        graphpkg["graph/store.py · graph/query.py · graph/_fastpath.py"]
+        graphpkg["graph/store.py · graph/history.py<br/>graph/query.py · graph/_fastpath.py"]
         ontology["ontology/schema.py · loader.py · validate.py<br/>master.py · project.py · compare.py"]
         storage["storage/*<br/>URI registry + backends"]
         serialize["serialize/*<br/>Turtle/OWL, tables"]
@@ -93,7 +93,8 @@ flowchart TB
 | `model.py` | `Node`, `Edge`, `GraphDocument`, `Provenance`: plain dataclasses with `to_dict` / `from_dict`. |
 | `ontology/` | Loads YAML or JSON (`extends_ontology`, overlays, property sets, inheritance), resolves it into an `Ontology`, and validates nodes, edges and whole documents against it. It also owns the **cached type-reasoning layer** (`is_a`, `_type_matches`, `expectations_for`), the **master ontology** file (`master.py`), a project's **own ontology** (`project.py`), and **compare and merge** between the two (`compare.py`). See [section 5a](#5a-projects-and-their-two-ontologies). |
 | `graph/store.py` | The in-memory indexed graph. Every read and write takes the store's lock. `reading()` holds several reads to one revision. |
-| `graph/query.py` | Traversals: trace, completeness, neighbourhood, paths, impact, cycles, orphans and induced subgraphs. |
+| `graph/history.py` | The undo and redo stacks. See [section 7](#7-the-graph-store). |
+| `graph/query.py` | Traversals: trace, completeness, essential gaps, coverage, neighbourhood, paths, impact, cycles, orphans and induced subgraphs. |
 | `graph/_fastpath.py` | Breadth-first hot paths, with an optional Rust (`rust/setm_core`) implementation behind the same signatures. |
 | `storage/` | A `StorageBackend` interface, a URI-scheme registry, and backends for JSON, SQLite, RDF, GitLab, Google Drive and Sheets, generic HTTP, and memory. |
 | `serialize/` | Turtle and OWL, both directions, plus spreadsheet tables. |
@@ -123,7 +124,7 @@ sequenceDiagram
     participant W as Workspace
     participant BE as Storage backend
 
-    U->>B: Save in the edit dialog
+    U->>B: Change a name in a list, or save the edit dialog
     B->>S: PATCH /api/nodes/{id}<br/>Origin, X-SETM-Token, X-SETM-User
     S->>S: content_length(): 400 if malformed, 413 if over 16 MB
     S->>G: check_host → check_origin → require_token
@@ -135,10 +136,10 @@ sequenceDiagram
     ST->>ST: take lock, check revision (409 on conflict)
     ST->>O: validate_node() — types, enums, required, cardinality
     O-->>ST: ok, or 422 naming the offending property
-    ST->>ST: apply, touch provenance, revision += 1
+    ST->>ST: apply, touch provenance, record for undo, revision += 1
     R->>W: autosave("update Activity …")
     W->>BE: save(snapshot) — JSON file, SQLite row, a GitLab commit…
-    R-->>B: 200 + the updated node
+    R-->>B: 200 + the updated node and the change's id
     B->>B: applyChange(): patch the local graph copy
     B->>S: GET /api/health (header refresh)
     alt server revision ≠ expected (another tab wrote)
@@ -153,7 +154,7 @@ and is never sent to the client.
 ## 4. The ontology drives everything
 
 The vocabulary is data, maintained independently of the application. Every
-form, relation picker, validation rule, trace grouping and KPI reads it, so
+menu entry, form, link, validation rule, trace grouping and KPI reads it, so
 changing it needs no code changes. There are two of them — the organisation's
 **master** and each project's **own copy** — described in
 [section 5a](#5a-projects-and-their-two-ontologies); everything below applies to
@@ -164,7 +165,7 @@ flowchart LR
     yaml["aerospace-se-core.yaml<br/>(+ overlays, extends_ontology)"] --> loader["loader.py<br/>merge · inherit · resolve"]
     loader --> onto["Ontology (the project's own)<br/>node_types · edge_types · roles · trace_paths"]
     onto --> forms["Generated forms<br/>(forms.js via GET /api/ontology)"]
-    onto --> picker["Relation picker<br/>GET /api/edges/allowed"]
+    onto --> menu["Menu, lists and links<br/>(model.js via GET /api/ontology)"]
     onto --> valid["Validation on write<br/>validate.py"]
     onto --> trace["Trace grouping<br/>edge.question → who/when/why/how/what"]
     onto --> kpis["KPI engine<br/>roles → concepts"]
@@ -179,8 +180,9 @@ What the ontology declares, and what uses each part:
   `lifecycle`.
 - **Edge types** have a `domain` and `range` (which node types may be joined),
   a `cardinality`, a `question` (the management question the relation answers,
-  which drives the trace panel and completeness) and optional properties such
-  as `weight`.
+  which groups an element's links and drives completeness), a `label` with an
+  `inverse_label` (how it reads from each end, since links are made and shown
+  from both) and optional properties such as `weight`.
   - Cardinality semantics: `one_to_one` and `many_to_one` make the source
     unique; `one_to_one` and `one_to_many` make the target unique.
   - Domain and range are the only constraint language. `PARAMETER_LINK` has
@@ -281,6 +283,10 @@ The diagram shows the principal relations; the ontology file declares 30.
 
 ## 5a. Projects and their two ontologies
 
+**Words on the screens.** The interface says *shared library* for the master ontology, *this
+project's types* for the project ontology and *Differences* for compare and merge. The API, the
+files, the command line and this document keep the technical names.
+
 ### The master and the project ontology
 
 - The **master ontology** is the organisation's shared vocabulary.
@@ -307,13 +313,13 @@ The diagram shows the principal relations; the ontology file declares 30.
     empty end). The snapshot is saved with the next write.
   - Either way, any type the data uses but the ontology lacks is pulled in from the master
     (`with_types_in_use`), so data can never be hidden by its own ontology.
-- **Everything reads the ontology through the store**, so the forms, relation picker, Dashboard
-  filters, validation and KPIs all follow the project's vocabulary with no view-specific code. A
+- **Everything reads the ontology through the store**, so the menu, lists, forms, links,
+  map filters, validation and KPIs all follow the project's vocabulary with no view-specific code. A
   KPI whose role points at a missing type reports `available: false`.
 
 ### Changing the project ontology
 
-- `project.py` edits a source: `from_selection()` (the wizard's Light/Full/Custom choice),
+- `project.py` edits a source: `from_selection()` (the Light/Full/chosen-types choice),
   `upsert_element_type()`, `upsert_relation()` and `remove()`.
   - A new element type `extends: Thing`, so it inherits name and description; identifiers are
     derived from the label (`test rig` → `TestRig`, `tested on` → `TESTED_ON`).
@@ -341,10 +347,10 @@ The diagram shows the principal relations; the ontology file declares 30.
 ```mermaid
 flowchart LR
     shipped["shipped ontology<br/>(YAML + overlays, profiles:)"] -->|"seeds, on first write"| master["master.json<br/>(master_ontology)"]
-    master -->|"wizard: Light / Full / Custom<br/>+ your own types"| projsrc["GraphDocument.ontology<br/>(saved with the project)"]
+    master -->|"new project: Light / Full / chosen types<br/>+ your own"| projsrc["GraphDocument.ontology<br/>(saved with the project)"]
     projsrc --> guard["change_project_ontology()<br/>re-validate the graph, 409 if worse"]
     guard --> store["GraphStore.ontology"]
-    store --> everything["forms · picker · filters ·<br/>validation · KPIs"]
+    store --> everything["menu · lists · forms · links ·<br/>validation · KPIs"]
     projsrc <-->|"compare() · plan_merge()<br/>to_master / to_project"| master
 ```
 
@@ -417,13 +423,33 @@ flowchart LR
     that node clears the cache entry.
 - **Concurrency.** The HTTP server gives each request its own thread.
   - Every store method takes one re-entrant lock, so a read can never trip over
-    a concurrent write. Before this change, reads were unlocked and could fail
-    with `dictionary keys changed during iteration`.
+    a concurrent write (`dictionary keys changed during iteration`).
   - Callers that need several reads to agree, such as a KPI report or a graph
     payload, wrap them in `with store.reading():`.
   - Replacing the whole store (reload, import, ontology reload) happens under
     the workspace's save lock. The old store is held while its snapshot is
     taken.
+- **Undo and redo** (`history.py`). Every write runs inside `store.change()`, which copies each
+  element, relation or project detail before it is first touched and again at the end.
+  - Changes nest into the outermost one, so a type change plus an edit, or a new element plus its
+    link, is **one step** and all or nothing: if any part is refused, the copies are put back.
+  - Deleting an element records the relations that go with it, so undo restores them too.
+  - Undoing never moves a revision back. A page still holding the undone version gets a conflict,
+    not a silent overwrite.
+  - Every write returns its change id. `POST /api/undo {"change": id}` answers 409 if something
+    newer has happened, so an *Undo* button in an old message cannot take back someone else's work.
+  - The last 100 changes are kept, in memory, with the store. They are shared by everyone on the
+    server, and a new store (project switch, reload, import, changed ontology) starts empty.
+- **Relations can be changed in place.** `relink_edge()` changes type and ends under the same
+  domain, range, cardinality and duplicate checks as a new relation, leaving itself out of the count.
+- **What is missing** has two answers. `completeness()` covers every question the ontology could
+  answer for one element. `essential_gaps()` covers only the links the KPIs hold a project to, and
+  is what lists flag; a link the project's ontology lacks is not asked for.
+- **Path search** (`search_paths()`) first measures each element's distance to the target and drops
+  every step that cannot arrive in time, then stops after 50,000 steps and says so. It follows
+  relations as drawn, or in both directions with `directed=false`, which is what the Trace page uses:
+  a requirement and a milestone are usually joined through an activity that points at both.
+- **Coverage** (`coverage()`) is the grid of direct relations between two types, either way round.
 - **Scaling rule: one writer process.** The graph is in-memory per process, so
   several writable workers would diverge. Threads handle concurrency;
   read-only replicas can be scaled freely.
@@ -447,6 +473,9 @@ Design points:
 - Targets come from `DEFAULT_TARGETS`, overridden per programme through the
   `kpi_targets` setting.
 
+An empty project has no health score, and a KPI with nothing to measure is reported as unavailable
+rather than as 0% or 100%.
+
 ## 9. Browser client
 
 The client is plain ES modules served from `setm/web/`, with no framework,
@@ -454,39 +483,58 @@ bundler or third-party code.
 
 ```mermaid
 flowchart TB
-    index["index.html<br/>tabs + one section per view"] --> app
-    app["app.js<br/>state, boot, switchView, dialogs,<br/>CRUD primitives, incremental sync"]
+    index["index.html<br/>top bar, menu, one section per view"] --> app
+    app["app.js<br/>state, addresses, dialogs,<br/>every change, undo, sync"]
+    app --> nav["nav.js<br/>left menu, report tabs"]
+    app --> lists["lists.js<br/>one list per type,<br/>quick add, edit in the row"]
+    app --> mapjs["map.js<br/>the map: five lanes,<br/>focus and depth"]
+    app --> detail["detail.js<br/>details panel"]
+    app --> links["links.js<br/>linking as a sentence"]
+    app --> trace["trace.js<br/>connections, coverage"]
+    app --> overview["overview.js<br/>Home: next steps, status"]
+    app --> views["views.js<br/>KPIs, milestones, workload,<br/>tools, system, settings"]
+    app --> home["home.js<br/>start page, new project"]
+    app --> onto["ontologies.js<br/>types & relations,<br/>library, differences"]
+    home --> configure["configure.js<br/>Light / Full / choose types"]
     app --> api["api.js<br/>request() + download()<br/>token and actor headers"]
-    app --> forms["forms.js<br/>h() DOM builder,<br/>ontology-generated forms"]
-    app --> home["home.js<br/>start page, new-project wizard"]
-    app --> mapjs["map.js<br/>Dashboard: five lanes,<br/>focus and depth"]
-    app --> onto["ontologies.js<br/>project · master · compare & merge"]
-    app --> views["views.js<br/>overview, milestones, workload,<br/>tools, KPIs, system, settings"]
-    home --> configure["configure.js<br/>Light / Full / Custom picker"]
-    views --> forms
-    views --> api
-    mapjs --> forms
-    onto --> forms
+    shared["model.js · forms.js · ui.js<br/>wording and rules from the ontology,<br/>h() and generated forms, dialog and messages"]
+    lists --> shared
+    detail --> shared
+    links --> shared
+    trace --> shared
+    onto --> shared
 ```
 
-- **Start page first.** At boot the client asks `/api/health` whether a project is open. If not,
-  it shows the start page and hides the working tabs (`body.no-project`); creating, opening or
-  loading a project brings them back.
-- **The Dashboard is a map, not a network.** `map.js` lays elements out as cards in five fixed
-  columns by category (Why, What, How, Who, When). With nothing focused it draws no lines; hovering
-  a card draws only that card's links as SVG curves. Clicking focuses: a breadth-first walk to
-  depth 1 or 2 keeps only the neighbourhood, each neighbour card names the relation it was reached
-  through, and Back walks the focus history.
+- **`app.js` owns state; everything else draws.** A renderer takes `(container, data, actions)`,
+  draws what it is given and calls an action when something is clicked. Only `app.js` calls the API
+  to change anything.
+- **`model.js` turns the ontology into interface.** Which types get a list and where, how a relation
+  reads from either end, which links are possible from an element, and which end allows only one. A
+  type a project adds for itself therefore gets a menu entry, a list, a form and links with no code.
+- **Every place has an address**: `#home`, `#list/<Type|all>/<id>`, `#map/<Type|all>/<id>`,
+  `#trace/connections|coverage`, `#reports/kpi|milestones|people|tools`, `#types`, `#settings`,
+  `#system`, `#projects`. The browser's Back button works, and an address can be sent to a colleague
+  on the same server.
+- **Start page first.** At boot the client asks `/api/health` whether a project is open. If not, it
+  shows the start page and hides the menu (`body.no-project`).
+- **Lists are where the work happens.** Adding, renaming and changing a status happen in the row. A
+  redraw waits while a name is being edited, and the details panel does not take clicks while the
+  next element is loading, so an action can never land on the element that was open before.
+- **Making a link starts from either end** and can create the other element in the same request
+  (`POST /api/nodes` with `link`), so there is never a new element left without its link. Where only
+  one is allowed, `replaces` moves the existing relation instead of failing.
+- **The map is a map, not a network.** Elements are cards in five fixed columns by category (Why,
+  What, How, Who, When). With nothing focused it draws no lines; hovering a card draws only that
+  card's links as SVG curves. Clicking focuses: a breadth-first walk to depth 1 or 2 keeps only the
+  neighbourhood, each neighbour card names the relation it was reached through, and Back walks the
+  focus history.
+- **Large projects.** A list draws 200 rows at a time and the coverage grid its first 200 rows and
+  100 columns, and both say what is not shown.
 - **Rendering is XSS-safe by construction.**
   - `h()` puts text in through `textContent` or text nodes.
   - It has no `innerHTML` path; that branch was removed as a latent risk even
     though nothing used it.
   - The CSP also forbids inline and foreign scripts.
-- **Views** follow one convention:
-  - a renderer takes `(container, data, actions)`;
-  - `app.js` owns the create, edit and delete primitives and passes them in;
-  - a new view needs a tab, a `<section class="view">`, and an entry in the
-    `display:block` override list in `style.css`.
 - **Incremental sync.**
   - After a single add, edit or delete, `applyChange()` patches the local graph
     from the server's response instead of re-downloading the whole graph.
@@ -494,7 +542,7 @@ flowchart TB
     the same way.
   - The header refresh that follows returns the server's revision. If another
     tab or user wrote in between, the client falls back to a full refetch.
-  - Imports, example loads and reloads always refetch.
+  - Undo, redo, imports, example loads and reloads always refetch.
 - **Downloads** (exports, ontology files, reports, report previews) go through
   `api.download()`. It is a `fetch` with the token header, followed by a blob
   save or a new tab, so they work when an API token is set. Plain links could
@@ -597,10 +645,11 @@ runs under uvicorn for TLS and process management, with one writer process.
 | To add… | Change | Nothing else, because… |
 |---|---|---|
 | An element or relation type, a property, an enum value | the ontology YAML, or an overlay | routes, forms, validation, trace and export are all generic |
-| A project preset (like Light) | a `profiles:` entry in the ontology YAML | the new-project wizard and `setm init --profile` read the list |
+| A project preset (like Light) | a `profiles:` entry in the ontology YAML | the new-project form and `setm init --profile` read the list |
 | A KPI | a function in `kpi/metrics.py`, plus a `DEFAULT_TARGETS` entry | the page renders whatever the report returns; add a `roles` entry if the KPI needs a new concept |
 | A storage backend | a `StorageBackend` subclass and `register("scheme", …)` | the workspace, the settings page and `test-storage` go through the registry |
 | An API route | an `@router.route(...)` handler in `routes.py` | both servers, the security guard and telemetry wrap every route |
-| A worked example | a builder function and an entry in `setm/examples.py` | the CLI `--example` choices and the start page's Load read the registry |
+| A worked example | a builder function and an entry in `setm/examples.py` | the CLI `--example` choices and the start page read the registry |
+| A link that lists flag when it is missing | an entry in `ESSENTIAL_LINKS` in `graph/query.py`, by role | lists, details, Home and `/api/gaps` read the same rules |
 | A setting | a `FieldSpec` in `config.py` and a `Settings` field | the settings page, `setm.toml` and the environment layer are generated from it |
-| A view | a renderer in `views.js`, a tab and a section in `index.html`, and the CSS override list | `switchView` and the `actions` object are shared |
+| A page | a renderer, a `<section class="view">` in `index.html`, a menu entry in `nav.js` and a case in `app.js` where addresses are turned into pages | the menu, addresses and `actions` are shared |

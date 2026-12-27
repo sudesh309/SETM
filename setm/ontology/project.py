@@ -80,7 +80,7 @@ def build(source: dict[str, Any]) -> Ontology:
     try:
         return build_ontology(source)
     except OntologyError as exc:
-        raise ValidationError(f"The project ontology would be invalid: {exc.message}") from None
+        raise ValidationError(f"This project's types would no longer fit together: {exc.message}") from None
 
 
 # --------------------------------------------------------------------------- #
@@ -143,7 +143,7 @@ def upsert_element_type(source: dict[str, Any], data: dict[str, Any], *, master:
             raise ConflictError(f"This project already has an element type '{name}'")
         if master is not None and name in master.node_types:
             raise ConflictError(
-                f"The master ontology already defines '{name}'. Add it from the master instead, "
+                f"The shared library already has '{name}'. Add it from the library instead, "
                 "so the two stay comparable."
             )
         base = "Thing" if "Thing" in types else None
@@ -188,7 +188,7 @@ def upsert_relation(source: dict[str, Any], data: dict[str, Any], *, master: Ont
         if name in relations:
             raise ConflictError(f"This project already has a relation '{name}'")
         if master is not None and name in master.edge_types:
-            raise ConflictError(f"The master ontology already defines '{name}'. Add it from the master instead.")
+            raise ConflictError(f"The shared library already has '{name}'. Add it from the library instead.")
         # Every relation carries the properties all relations share (weight, typically).
         shared = _shared_relation_properties(relations)
         spec: dict[str, Any] = {"label": label, "properties": shared, "style": "solid", "color": "#8a94a6"}

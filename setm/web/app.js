@@ -86,6 +86,8 @@ async function boot() {
 
 /** Read everything the page works from for the open project. */
 async function loadProject() {
+  // Nothing drawn for the last project may be clicked while this one loads.
+  for (const page of ['projects', 'home', 'types', 'trace', 'reports', 'settings', 'system']) el(`${page}-body`).replaceChildren();
   state.ontology = await api.ontology();
   await refreshGraph();
 }
@@ -498,7 +500,7 @@ async function applyChange({ node, edge, deletedNode, deletedEdges = [] }) {
 
 /** Say what happened and offer to take it back. */
 function changed(message, change) {
-  toast(message, 'success', change ? { label: 'Undo', onClick: () => stepHistory('undo', change) } : null);
+  toast(message, 'success', change ? { label: 'Undo', change, onClick: () => stepHistory('undo', change) } : null);
 }
 
 async function stepHistory(direction, change = null) {
@@ -523,6 +525,7 @@ function showHistory() {
     button.disabled = !next;
     button.title = next ? `${word}: ${next.label}` : `Nothing to ${name}`;
   }
+  withdrawUndoOffers(state.history.undo?.id);
 }
 
 /** Says whether it worked, so the list can give the name back when it did not. */
@@ -656,8 +659,8 @@ function openReportDialog(nodeId) {
 
   const body = h('div');
   body.append(h('p', { class: 'muted', style: 'margin-top:0;font-size:12.5px;line-height:1.6' }, [
-    `Everything the inspector shows for "${node?.label || nodeId}": properties, traceability grouped by `
-    + 'question, the gaps the ontology expects to be filled, impact and provenance.',
+    `Everything recorded about “${node?.label || nodeId}”: its details, its links grouped by question, `
+    + 'what is missing, what depends on it, and its history.',
   ]));
 
   for (const [value, label, help] of formats) {
@@ -671,9 +674,9 @@ function openReportDialog(nodeId) {
   }
 
   body.append(h('div', { class: 'form-field' }, [
-    h('label', { for: 'report-depth', text: 'Impact depth' }),
+    h('label', { for: 'report-depth', text: 'How far to follow links' }),
     h('input', { type: 'number', id: 'report-depth', name: 'report-depth', value: '2', min: '1', max: '6' }),
-    h('div', { class: 'help', text: 'How many hops of upstream and downstream elements to list.' }),
+    h('div', { class: 'help', text: 'Steps in each direction. 2 lists what it links to, and what those link to.' }),
   ]));
 
   const chosen = () => body.querySelector('input[name="report-format"]:checked').value;
@@ -929,7 +932,7 @@ async function showOntologies() {
     downloadLink,
     onReloadMaster: async () => {
       const result = await api.reloadMaster();
-      toast(`Master reloaded (v${result.version})`, 'success');
+      toast(`Library reloaded (v${result.version})`, 'success');
       showOntologies();
     },
     onAddType: () => editTypeDialog(null),
@@ -938,8 +941,8 @@ async function showOntologies() {
     onEditRelation: (name) => editRelationDialog(name),
     onRemove: (kind, name, label) => {
       const body = h('div', {}, [
-        h('p', { text: `Remove "${label}" from this project's ontology?` }),
-        h('p', { class: 'help', text: 'Refused if any element or relation of the project still uses it. The master is not affected.' }),
+        h('p', { text: `Remove “${label}” from this project's types?` }),
+        h('p', { class: 'help', text: 'Only possible when nothing in the project uses it. The shared library is not affected.' }),
       ]);
       openModal('Remove from project', body, async () => {
         await api.removeProjectType(kind, name);
@@ -966,8 +969,8 @@ function editTypeDialog(name) {
   openModal(existing ? `Edit ${existing.label}` : 'New element type (this project only)', form.element, async () => {
     const data = form.read();
     if (!existing && !data.label) throw new Error('Give the element type a name');
-    const result = existing ? await api.editProjectType('element-types', name, data) : await api.addProjectType('element-types', data);
-    await afterOntologyChange(existing ? `Updated ${existing.label}` : `Added element type ${result.name}`);
+    await (existing ? api.editProjectType('element-types', name, data) : api.addProjectType('element-types', data));
+    await afterOntologyChange(existing ? `Updated ${existing.label}` : `Added element type ${data.label}`);
   }, { confirmLabel: existing ? 'Save' : 'Add', wide: true });
 }
 
@@ -979,8 +982,8 @@ function editRelationDialog(name) {
   openModal(existing ? `Edit ${existing.label}` : 'New relation (this project only)', form.element, async () => {
     const data = form.read();
     if (!existing && !data.label) throw new Error('Give the relation a name');
-    const result = existing ? await api.editProjectType('relations', name, data) : await api.addProjectType('relations', data);
-    await afterOntologyChange(existing ? `Updated ${existing.label}` : `Added relation ${result.name}`);
+    await (existing ? api.editProjectType('relations', name, data) : api.addProjectType('relations', data));
+    await afterOntologyChange(existing ? `Updated ${existing.label}` : `Added relation ${data.label}`);
   }, { confirmLabel: existing ? 'Save' : 'Add', wide: true });
 }
 
@@ -988,7 +991,7 @@ async function addFromMasterDialog() {
   const compare = await api.compareOntologies();
   const available = compare.items.filter((i) => i.status === 'master_only' && !i.abstract);
   if (!available.length) {
-    toast('This project already has everything the master offers', 'info');
+    toast('This project already has everything in the library', 'info');
     return;
   }
   const list = h('div', { class: 'check-columns' });
@@ -1005,57 +1008,66 @@ async function addFromMasterDialog() {
     ]));
   }
   const body = h('div', {}, [
-    h('p', { class: 'help', text: 'Copy element types and relations from the master into this project. A relation brings the element types it needs.' }),
+    h('p', { class: 'help', text: 'Copy types and relations from the shared library into this project. A relation brings the types it needs.' }),
     list,
   ]);
-  openModal('Add from master', body, async () => {
+  openModal('Add from the library', body, async () => {
     const items = [...body.querySelectorAll('input[name="master-item"]:checked')].map((box) => {
       const [kind, ...rest] = box.value.split(':');
       return { kind, name: rest.join(':') };
     });
     if (!items.length) throw new Error('Tick at least one');
     const result = await api.mergeOntologies('to_project', items, false);
-    await afterOntologyChange(`Added ${describeMerge(result)} from the master`);
+    await afterOntologyChange(`Added ${describeMerge(result, labeller(compare))} from the library`);
   }, { confirmLabel: 'Add to project', wide: true });
 }
 
-function describeMerge(result) {
-  const names = [...result.copied, ...result.dependencies].map((i) => i.name);
-  return names.length === 1 ? names[0] : `${names.length} items`;
+/** How a type or relation is called on screen, from GET /api/ontologies/compare. */
+function labeller(compare) {
+  const labels = new Map(compare.items.map((i) => [`${i.kind}:${i.name}`, i.label]));
+  return (i) => labels.get(`${i.kind}:${i.name}`) || i.name;
+}
+
+function describeMerge(result, label) {
+  const items = [...result.copied, ...result.dependencies];
+  return items.length === 1 ? label(items[0]) : `${items.length} items`;
 }
 
 /** Preview a merge (what comes with it, what is kept), then apply it. */
 async function mergeDialog(direction, items) {
   let preview;
+  let label;
   try {
-    preview = await api.mergeOntologies(direction, items, true);
+    const [plan, compare] = await Promise.all([api.mergeOntologies(direction, items, true), api.compareOntologies()]);
+    preview = plan;
+    label = labeller(compare);
   } catch (error) {
     toast(error.message, 'error');
     return;
   }
-  const where = direction === 'to_master' ? 'the master ontology' : 'this project';
+  const where = direction === 'to_master' ? 'the shared library' : 'this project';
   const body = h('div', { class: 'merge-preview' }, [
     h('p', { text: `Copy into ${where}:` }),
-    h('ul', {}, preview.copied.map((i) => h('li', { text: `${i.name} (${i.kind.replace('_', ' ')})` }))),
+    h('ul', {}, preview.copied.map((i) => h('li', { text: `${label(i)} (${i.kind.replace('_', ' ')})` }))),
     preview.dependencies.length ? h('p', { text: 'Also brings, because they are needed:' }) : null,
-    preview.dependencies.length ? h('ul', {}, preview.dependencies.map((i) => h('li', { text: `${i.name} (${i.kind.replace('_', ' ')})` }))) : null,
+    preview.dependencies.length ? h('ul', {}, preview.dependencies.map((i) => h('li', { text: `${label(i)} (${i.kind.replace('_', ' ')})` }))) : null,
     ...preview.notes.map((note) => h('p', { class: 'help', text: note })),
-    ...preview.skipped.map((s) => h('p', { class: 'setting-warn', text: `Skipped ${s.name}: ${s.reason}` })),
+    ...preview.skipped.map((s) => h('p', { class: 'setting-warn', text: `Skipped ${label(s)}: ${s.reason}` })),
     direction === 'to_master'
-      ? h('p', { class: 'help', text: 'The master is saved to its file with a new version number. Other projects take the change only when they copy it themselves.' })
+      ? h('p', { class: 'help', text: 'The library is saved with a new version number. Other projects take the change only when they copy it themselves.' })
       : h('p', { class: 'help', text: 'Properties this project already uses are kept.' }),
   ]);
   if (!preview.copied.length && !preview.dependencies.length) {
     toast('Nothing to copy: both sides already agree on these', 'info');
     return;
   }
-  openModal(direction === 'to_master' ? 'Copy to the master' : 'Copy to this project', body, async () => {
+  openModal(direction === 'to_master' ? 'Copy to the library' : 'Copy to this project', body, async () => {
     const result = await api.mergeOntologies(direction, items, false);
     if (direction === 'to_project') {
-      await afterOntologyChange(`Copied ${describeMerge(result)} into this project`);
+      await afterOntologyChange(`Copied ${describeMerge(result, label)} into this project`);
     } else {
       await showOntologies();
-      toast(`Copied ${describeMerge(result)} to the master (now v${result.master_version})`, 'success');
+      toast(`Copied ${describeMerge(result, label)} to the library (now v${result.master_version})`, 'success');
     }
   }, { confirmLabel: 'Copy' });
 }
@@ -1114,9 +1126,9 @@ function confirmReopen(result) {
   openModal('Re-open the project?', body, async () => {
     const outcome = await api.reopenWorkspace(result.unsaved_changes);
     toast(`Opened ${outcome.storage.scheme}:${outcome.storage.target} — ${outcome.graph.nodes} elements`, 'success');
-    await refreshAll();
     resetWork();
-    state.ontology = await api.ontology();
+    await refreshHeader();
+    if (state.projectOpen) await loadProject();
     drawNav();
     await showSettings();
   }, { confirmLabel: 'Re-open' });

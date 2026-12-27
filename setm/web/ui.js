@@ -19,6 +19,8 @@ export function openModal(title, body, onConfirm, { confirmLabel = 'Save', wide 
 
   // Fresh nodes each time, so no listener of an earlier dialog survives.
   const button = el('modal-confirm').cloneNode(true);
+  // The earlier dialog may still be finishing, with its button switched off.
+  button.disabled = false;
   el('modal-confirm').replaceWith(button);
   const host = el('modal-body').cloneNode(false);
   host.append(body);
@@ -32,7 +34,9 @@ export function openModal(title, body, onConfirm, { confirmLabel = 'Save', wide 
       // The action may have opened another dialog in this one's place.
       if (el('modal-confirm') === button) closeModal();
     } catch (error) {
-      el('modal-error').textContent = error.message;
+      // Closed or replaced meanwhile: the message must not land in another dialog.
+      if (el('modal-confirm') === button && modalOpen()) el('modal-error').textContent = error.message;
+      else toast(error.message, 'error');
     } finally {
       button.disabled = false;
     }
@@ -64,13 +68,16 @@ export function modalError(message) {
   el('modal-error').textContent = message;
 }
 
-/** A short message. With an ``action`` it stays longer and carries a button. */
+/**
+ * A short message. With an ``action`` {label, change, onClick} it stays longer
+ * and carries a button; ``change`` is the change that button would undo.
+ */
 export function toast(message, kind = 'info', action = null) {
   // Undo only ever applies to the latest change, so an older offer is withdrawn.
   if (action) withdrawUndoOffers();
   // Good news replaces good news; an error stays until it has been read.
   if (kind !== 'error') for (const old of el('toasts').querySelectorAll('.toast:not(.error):not(.has-action)')) old.remove();
-  const node = h('div', { class: `toast ${kind}${action ? ' has-action' : ''}` }, [
+  const node = h('div', { class: `toast ${kind}${action ? ' has-action' : ''}`, 'data-change': action?.change }, [
     h('span', { text: message }),
     action ? h('button', { class: 'toast-action', text: action.label, onClick: () => { node.remove(); action.onClick(); } }) : null,
   ]);
@@ -78,8 +85,11 @@ export function toast(message, kind = 'info', action = null) {
   setTimeout(() => node.remove(), kind === 'error' ? 7000 : action ? 9000 : 3200);
 }
 
-export function withdrawUndoOffers() {
-  for (const old of el('toasts').querySelectorAll('.has-action')) old.remove();
+/** Take down offers to undo, except for the change that is still the latest. */
+export function withdrawUndoOffers(latest = null) {
+  for (const old of el('toasts').querySelectorAll('.has-action')) {
+    if (latest === null || old.dataset.change !== String(latest)) old.remove();
+  }
 }
 
 export function restoreTheme() {

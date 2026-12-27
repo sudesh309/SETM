@@ -135,7 +135,7 @@ export function buildProjectForm(config, { dirty, onCreate, setError }) {
     h('div', { class: 'form-field' }, [h('label', { for: 'np-description', text: 'Description' }), h('textarea', { id: 'np-description', name: 'description', rows: 2 })]),
   ]);
 
-  const ownList = h('div', { class: 'own-list', id: 'wizard-own-list' });
+  const ownList = h('div', { class: 'own-list', id: 'own-types' });
   const ownHost = h('div', { class: 'own-form' });
   const chosenTypes = () => {
     const picked = picker.value();

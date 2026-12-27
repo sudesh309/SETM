@@ -7,7 +7,7 @@ import { h } from './forms.js';
 import { plural, typesByLane } from './model.js';
 
 export const REPORT_TABS = [
-  ['kpi', 'Measures'], ['milestones', 'Milestones'], ['people', 'Workload'], ['tools', 'Tools'],
+  ['kpi', 'KPIs'], ['milestones', 'Milestones'], ['people', 'Workload'], ['tools', 'Tools'],
 ];
 
 /**

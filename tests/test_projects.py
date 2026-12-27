@@ -158,7 +158,7 @@ def test_a_new_project_never_uses_a_master_name_for_its_own_type(blank):
     status, body = call(blank, "POST", "/api/projects", {
         "name": "X", "preset": "light", "additions": {"element_types": [{"label": "Tool"}]},
     })
-    assert status == 409 and "from the master" in body["error"]["message"]
+    assert status == 409 and "from the library" in body["error"]["message"]
     assert not blank.is_open
 
 
@@ -201,6 +201,17 @@ def test_switching_projects_and_the_way_back(blank):
     assert status == 200 and blank.store.project.name == "First"
     # Most recently opened first.
     assert [p["name"] for p in call(blank, "GET", "/api/projects")[1]["projects"]][:2] == ["First", "Second"]
+
+
+def test_an_old_undo_cannot_reach_into_the_next_project(blank):
+    """An "Undo" still on screen after switching must not undo some other change."""
+    call(blank, "POST", "/api/projects", {"name": "First"})
+    offered = call(blank, "POST", "/api/nodes", {"type": "Person", "properties": {"name": "Ann"}})[1]["change"]
+    call(blank, "POST", "/api/projects", {"name": "Second"})
+    assert call(blank, "GET", "/api/health")[1]["history"] == {"undo": None, "redo": None}
+    call(blank, "POST", "/api/nodes", {"type": "Person", "properties": {"name": "Raj"}})
+    status, _ = call(blank, "POST", "/api/undo", {"change": offered})
+    assert status == 409 and blank.store.node_count == 1
 
 
 def test_only_listed_projects_can_be_opened(blank):

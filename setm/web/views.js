@@ -178,7 +178,7 @@ export function renderWorkload(container, people, actions) {
       rowActions(person.id, actions),
     ]));
     card.append(h('div', { class: 'muted', style: 'font-size:12px;margin-bottom:6px' }, [
-      `${person.activity_count} activities · ${person.organisation || 'no organisation recorded'}`,
+      `${plural(person.activity_count, 'activity', 'activities')} · ${person.organisation || 'no organisation recorded'}`,
     ]));
     card.append(bar((100 * person.activity_count) / maximum, person.activity_count > maximum * 0.75 ? 'watch' : 'good'));
 
@@ -227,7 +227,7 @@ export function renderTools(container, tools, actions) {
     const warning = h('div', { class: 'card' });
     warning.append(h('div', { class: 'card-head' }, [
       h('h3', { text: 'Manual hand-overs' }),
-      h('span', { class: 'muted', text: `${manual.length} link${manual.length === 1 ? '' : 's'} in the chain are not automated` }),
+      h('span', { class: 'muted', text: manual.length === 1 ? '1 link in the chain is not automated' : `${manual.length} links in the chain are not automated` }),
     ]));
     const chain = h('div', { class: 'chain' });
     for (const hop of manual) {
@@ -305,9 +305,9 @@ export function renderTools(container, tools, actions) {
 export function renderKpis(container, report, actions) {
   container.replaceChildren(
     pageHead(
-      'Project KPIs',
-      'Every measure, worst first. Each number is a query over the links engineers have actually '
-      + 'recorded, so it cannot drift from the plan. The Overview tab carries just the headline.',
+      'KPIs',
+      'Every measure, worst first. Each is counted from the links recorded in the project, so it is '
+      + 'always up to date. Home shows only the ones that need attention.',
     ),
   );
 
@@ -318,10 +318,10 @@ export function renderKpis(container, report, actions) {
       h('div', { class: 'muted', style: 'font-size:11px;text-align:center', text: 'of 100' }),
     ]),
     h('div', {}, [
-      h('h3', { style: 'margin:0 0 4px', text: `Overall traceability health: ${score.band || 'unknown'}` }),
+      h('h3', { style: 'margin:0 0 4px', text: `Overall traceability health: ${{ good: 'on track', watch: 'needs attention', poor: 'off target' }[score.band] || 'not started'}` }),
       h('p', { class: 'muted', style: 'margin:0;font-size:12.5px;max-width:62ch;line-height:1.55' }, [
-        `Mean attainment across ${score.contributing_kpis || 0} measurable KPIs against their targets. `
-        + 'A red KPI below names the specific elements responsible.',
+        `The average of ${score.contributing_kpis || 0} KPIs against their targets. `
+        + 'Open “to fix” on any of them to see which elements to look at.',
       ]),
     ]),
   ]));
@@ -364,8 +364,8 @@ export function renderKpis(container, report, actions) {
     const card = h('div', { class: `kpi-card ${kpi.band}` });
     card.append(h('div', { class: 'kpi-name', text: kpi.name }));
     if (!kpi.available) {
-      card.append(h('div', { class: 'kpi-value muted', text: 'n/a' }));
-      card.append(h('div', { class: 'kpi-desc', text: 'The ontology does not declare the roles this KPI needs.' }));
+      card.append(h('div', { class: 'kpi-value muted', text: '—' }));
+      card.append(h('div', { class: 'kpi-desc', text: 'Nothing to measure yet, or this project does not use the types it needs.' }));
     } else {
       card.append(h('div', { class: 'kpi-value' }, [
         String(kpi.value),
@@ -436,8 +436,8 @@ export function renderSystem(container, { health, appKpi, validation }, actions)
   container.replaceChildren(
     pageHead(
       'System status',
-      'Storage, ontology and application performance. The latency figures are measured inside this server '
-      + 'process and are also exposed at /metrics in Prometheus format.',
+      'Where the project is kept, whether it is consistent, and how the server is doing. The same figures '
+      + 'are at /metrics in Prometheus format.',
     ),
   );
 
@@ -459,7 +459,7 @@ export function renderSystem(container, { health, appKpi, validation }, actions)
     row('Relations', health.graph.edges),
     row('Revision', health.graph.revision),
     row('Traversal engine', health.engine.backend),
-    row('Ontology', `${health.ontology.id} v${health.ontology.version}`),
+    row('Types & relations', `${health.ontology.id} v${health.ontology.version}`),
     row('Strict mode', health.settings.strict ? 'on' : 'off'),
     row('Autosave', health.settings.autosave ? 'on' : 'off'),
   ]));
@@ -476,7 +476,7 @@ export function renderSystem(container, { health, appKpi, validation }, actions)
   ]));
 
   const validationCard = card('Validation', [
-    row('Result', validation.valid ? 'all elements conform to the ontology' : `${validation.error_count} problem(s)`),
+    row('Result', validation.valid ? 'everything is consistent' : `${validation.error_count} problem(s)`),
     row('Checked', `${validation.node_count} elements, ${validation.edge_count} relations`),
   ]);
   if (!validation.valid) {
@@ -517,9 +517,9 @@ export function renderSystem(container, { health, appKpi, validation }, actions)
   const exports = h('div', { class: 'card' });
   exports.append(h('div', { class: 'card-head' }, [h('h3', { text: 'Export and maintenance' })]));
   exports.append(h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' }, [
-    downloadLink('/api/export?format=json', 'Graph as JSON'),
-    downloadLink('/api/export?format=ttl', 'Graph as Turtle/RDF'),
-    downloadLink('/api/export?format=owl', 'Ontology as OWL'),
+    downloadLink('/api/export?format=json', 'Project as JSON'),
+    downloadLink('/api/export?format=ttl', 'Project as Turtle/RDF'),
+    downloadLink('/api/export?format=owl', 'Types & relations as OWL'),
     downloadLink('/metrics', 'Prometheus metrics'),
     h('button', { class: 'btn', text: 'Reload from storage', onClick: actions.onReloadStorage }),
     h('button', { class: 'btn btn-primary', text: 'Save now', onClick: actions.onSave }),

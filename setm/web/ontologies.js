@@ -1,9 +1,12 @@
-// Ontologies: the project's own ontology, the master, and comparing and merging
-// between them.
+// Types & relations: what this project can hold, the shared library it came
+// from, and copying between the two.
+//
+// On screen these are "this project's types" and "the shared library"; in the
+// API and the files they are the project ontology and the master ontology.
 //
 // A project keeps its own copy of the element types and relations it uses,
 // taken from the master when it was created, plus any it added itself. The
-// master only changes when something is copied into it ("Copy to master"), and
+// master only changes when something is copied into it ("Copy to library"), and
 // the project only takes master changes when asked ("Copy to project").
 
 import { h } from './forms.js';
@@ -22,9 +25,9 @@ const DATATYPES = [
   ['boolean', 'Yes / no'], ['enum', 'Choice from a list'], ['date', 'Date'], ['url', 'Link'],
 ];
 const STATUS_LABEL = {
-  same: 'from master',
-  project_only: 'project only',
-  master_only: 'master only',
+  same: 'same as library',
+  project_only: 'only here',
+  master_only: 'only in library',
   differs: 'changed',
 };
 
@@ -88,7 +91,7 @@ export function elementTypeForm(existing = null) {
   const element = h('div', { class: 'type-form' }, [
     h('div', { class: 'np-grid' }, [
       field('Name', label),
-      field('Answers the question', category, 'Which column of the Dashboard it appears in.'),
+      field('Answers the question', category, 'Its group in the menu and its column on the map.'),
     ]),
     h('div', { class: 'np-grid' }, [field('Colour', colour), field('Description', description)]),
     field(existing ? 'Add properties' : 'Properties', properties.element, existing ? `Has: ${current}` : current),
@@ -123,7 +126,7 @@ export function relationForm(types, existing = null) {
     field('From', from, 'Which element types this relation can start from.'),
     field('To', to, 'Which element types it can point to.'),
     h('div', { class: 'np-grid' }, [
-      field('Answers the question', question, 'Groups it in an element\'s traceability: who, when, why, how, what.'),
+      field('Answers the question', question, 'Where it is listed in an element\'s details.'),
       field('How many', cardinality),
     ]),
     field('Description', description),
@@ -156,23 +159,23 @@ export function relationForm(types, existing = null) {
 export async function renderOntologies(container, data, actions) {
   const tab = actions.tab || 'project';
   const tabs = h('div', { class: 'seg-group onto-tabs' }, [
-    ['project', 'Project ontology'], ['master', 'Master ontology'], ['compare', 'Compare & merge'],
+    ['project', 'This project\'s types'], ['master', 'Shared library'], ['compare', 'Differences'],
   ].map(([name, label]) => h('button', {
     class: `seg${tab === name ? ' on' : ''}`, 'data-tab': name, text: label, onClick: () => actions.onTab(name),
   })));
   const summary = data.summary;
   const counts = data.compare.summary;
   container.replaceChildren(
-    pageHead('Ontologies', 'Two vocabularies. The master is the organisation\'s, shared by every project. '
-      + 'This project keeps its own copy of what it uses, plus anything it added -- and the two are kept '
-      + 'in step only when you choose to, by comparing and copying either way.'),
+    pageHead('Types & relations', 'What this project can hold, and how things can be linked. It started as a copy '
+      + 'of the shared library, which every project draws on. Changes here stay in this project until you '
+      + 'copy them to the library.'),
     h('div', { class: 'onto-summary' }, [
       summaryCard('This project', `${summary.project.element_types} element types · ${summary.project.relations} relations`,
-        summary.project.derived_from ? `copied from master v${summary.project.derived_from.version}` : 'its own copy'),
-      summaryCard('Master', `${summary.master.element_types} element types · ${summary.master.relations} relations`,
-        `v${summary.master.version} · ${summary.master.saved ? summary.master.path : 'not changed yet (the shipped ontology)'}`),
-      summaryCard('Differences', `${counts.project_only} project only · ${counts.differs} changed`,
-        `${counts.master_only} more in the master`, counts.project_only + counts.differs ? 'attention' : ''),
+        summary.project.derived_from ? `copied from the library, v${summary.project.derived_from.version}` : 'its own copy'),
+      summaryCard('Shared library', `${summary.master.element_types} element types · ${summary.master.relations} relations`,
+        `v${summary.master.version} · ${summary.master.saved ? summary.master.path : 'as shipped'}`),
+      summaryCard('Differences', `${counts.project_only} only here · ${counts.differs} changed`,
+        `${counts.master_only} more in the library`, counts.project_only + counts.differs ? 'attention' : ''),
     ]),
     tabs,
   );
@@ -200,7 +203,7 @@ function projectTab(data, actions) {
   wrap.append(h('div', { class: 'toolbar' }, [
     h('button', { class: 'btn btn-primary', id: 'btn-add-type', text: '+ Element type', onClick: actions.onAddType }),
     h('button', { class: 'btn btn-primary', id: 'btn-add-relation', text: '+ Relation', onClick: actions.onAddRelation }),
-    h('button', { class: 'btn', id: 'btn-add-from-master', text: 'Add from master…', onClick: actions.onAddFromMaster }),
+    h('button', { class: 'btn', id: 'btn-add-from-master', text: 'Add from library…', onClick: actions.onAddFromMaster }),
     h('span', { class: 'spacer' }),
     actions.downloadLink('/api/ontology/export?format=json', 'Download JSON'),
   ]));
@@ -259,12 +262,12 @@ async function masterTab(actions) {
       h('h3', { text: `${master.title} v${master.version}` }),
       h('div', { style: 'display:flex;gap:8px' }, [
         h('button', { class: 'btn', id: 'btn-reload-master', text: 'Reload from file', onClick: actions.onReloadMaster }),
-        actions.downloadLink('/api/ontology/export?format=json&which=master', 'Download master (JSON)'),
+        actions.downloadLink('/api/ontology/export?format=json&which=master', 'Download library (JSON)'),
       ]),
     ]),
     h('p', { class: 'muted', text: summary.saved
-      ? `Kept in ${summary.path}. Copy element types and relations here from a project on the Compare & merge tab.`
-      : `Not changed yet: this is the shipped ontology (${summary.template}). The first time you copy something to the master, it is saved to ${summary.path}.` }),
+      ? `Kept in ${summary.path}. To add to it, open Differences and copy something from this project.`
+      : `This is the library SETM ships with (${summary.template}). The first time you copy something to it, your own version is saved to ${summary.path}.` }),
   ]));
   const types = Object.values(master.node_types).filter((t) => !t.abstract);
   const byCategory = new Map(CATEGORIES.map((c) => [c, []]));
@@ -303,12 +306,12 @@ function describeChanges(item) {
         ? `project adds "${side}": ${change.project_adds.join(', ')}`
         : `"${side}" differs`);
     } else {
-      lines.push(`${change.field}: project "${formatShort(change.project)}", master "${formatShort(change.master)}"`);
+      lines.push(`${change.field}: project "${formatShort(change.project)}", library "${formatShort(change.master)}"`);
     }
   }
   for (const p of item.property_changes || []) {
     if (p.change === 'only_in_project') lines.push(`+ property ${p.property} (project only)`);
-    else if (p.change === 'only_in_master') lines.push(`property ${p.property} only in master`);
+    else if (p.change === 'only_in_master') lines.push(`property ${p.property} only in the library`);
     else lines.push(`property ${p.property} differs (${p.fields.join(', ')})`);
   }
   return lines;
@@ -324,15 +327,15 @@ function compareTab(data, actions) {
   const showAll = actions.compareShowAll;
   const items = data.compare.items.filter((i) => !i.abstract && (showAll || i.status !== 'same'));
   const selected = new Set();
-  const toMaster = h('button', { class: 'btn btn-primary', id: 'btn-to-master', text: 'Copy selected to master →', disabled: true });
-  const toProject = h('button', { class: 'btn btn-primary', id: 'btn-to-project', text: '← Copy selected to project', disabled: true });
+  const toMaster = h('button', { class: 'btn btn-primary', id: 'btn-to-master', text: 'Copy to library →', disabled: true });
+  const toProject = h('button', { class: 'btn btn-primary', id: 'btn-to-project', text: '← Copy to project', disabled: true });
   const hint = h('span', { class: 'muted', text: 'Tick what to copy. Anything a relation needs comes with it.' });
   const refreshButtons = () => {
     const chosen = items.filter((i) => selected.has(`${i.kind}:${i.name}`));
     toMaster.disabled = !chosen.length || chosen.some((i) => i.status === 'master_only');
     toProject.disabled = !chosen.length || chosen.some((i) => i.status === 'project_only');
     hint.textContent = !chosen.length ? 'Tick what to copy. Anything a relation needs comes with it.'
-      : toMaster.disabled && toProject.disabled ? 'Pick items going the same way: project-only ones go to the master, master-only ones to the project.'
+      : toMaster.disabled && toProject.disabled ? 'Pick ones going the same way: those only here go to the library, those only in the library come here.'
         : `${chosen.length} selected.`;
   };
   const pick = () => items.filter((i) => selected.has(`${i.kind}:${i.name}`)).map((i) => ({ kind: i.kind, name: i.name }));
@@ -349,8 +352,8 @@ function compareTab(data, actions) {
 
   if (!items.length) {
     wrap.append(h('div', { class: 'card empty-state' }, [
-      h('h3', { text: 'The project and the master agree' }),
-      h('p', { text: 'Nothing this project added or changed is missing from the master.' }),
+      h('h3', { text: 'No differences' }),
+      h('p', { text: 'This project and the shared library have the same types and relations.' }),
     ]));
     return wrap;
   }
