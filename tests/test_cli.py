@@ -271,7 +271,7 @@ def test_kpi_tool_section(tmp_path, capsys):
     capsys.readouterr()
     assert main(["kpi", "--storage", target, "--section", "tool_usage", "--json"]) == 0
     tools = json.loads(capsys.readouterr().out)["items"]
-    assert any(t["label"] == "Zemax OpticStudio" for t in tools)
+    assert any(t["label"] == "Optical simulation tool" for t in tools)
 
 
 def test_demo_includes_tools_and_weights(tmp_path, capsys):

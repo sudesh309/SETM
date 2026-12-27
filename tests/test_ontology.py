@@ -299,14 +299,14 @@ def test_tool_relations_are_declared(ontology):
 
 def test_activity_may_use_a_tool_but_a_tool_may_not_use_an_activity(empty_store):
     empty_store.add_node("Activity", {"name": "Analysis"}, node_id="a1")
-    empty_store.add_node("Tool", {"name": "MATLAB"}, node_id="t1")
+    empty_store.add_node("Tool", {"name": "Analysis tool"}, node_id="t1")
     empty_store.add_edge("USES_TOOL", "a1", "t1")
     with pytest.raises(ValidationError, match="cannot start at"):
         empty_store.add_edge("USES_TOOL", "t1", "a1")
 
 
 def test_tool_chain_links_tools_to_each_other(empty_store):
-    empty_store.add_node("Tool", {"name": "DOORS"}, node_id="t1")
-    empty_store.add_node("Tool", {"name": "Cameo"}, node_id="t2")
+    empty_store.add_node("Tool", {"name": "Requirements tool"}, node_id="t1")
+    empty_store.add_node("Tool", {"name": "Modelling tool"}, node_id="t2")
     edge = empty_store.add_edge("EXCHANGES_DATA_WITH", "t1", "t2", {"exchange_format": "ReqIF", "automated": True})
     assert edge.properties["automated"] is True

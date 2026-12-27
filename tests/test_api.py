@@ -263,7 +263,7 @@ def test_tool_usage_kpi_section(demo_workspace):
     response = call(demo_workspace, "GET", "/api/kpi", section="tool_usage")
     assert response.status == 200
     labels = {item["label"] for item in response.body["items"]}
-    assert "Zemax OpticStudio" in labels
+    assert "Optical simulation tool" in labels
 
 
 def test_allowed_edges_offers_tool_relations(demo_workspace):

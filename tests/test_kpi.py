@@ -173,7 +173,7 @@ def test_tool_kpis_are_computed(demo_store):
     # Two demo tools are mid-qualification, so this must not read as clean.
     assert qualification["value"] < 100
     outstanding = {t["label"] for t in qualification["detail"]["unlinked"]}
-    assert "Zemax OpticStudio" in outstanding
+    assert "Optical simulation tool" in outstanding
 
 
 def test_manual_tool_handovers_are_counted_and_named(demo_store):
@@ -189,10 +189,10 @@ def test_tool_usage_reports_the_chain(demo_store):
     tools = tool_usage(demo_store)
     assert tools
     assert [t["activity_count"] for t in tools] == sorted([t["activity_count"] for t in tools], reverse=True)
-    zemax = next(t for t in tools if t["label"] == "Zemax OpticStudio")
-    assert zemax["administrators"] == ["C. Laurent"]
-    assert zemax["qualification_status"] == "in_qualification"
-    assert any(hop["tool"] == "MATLAB / Simulink" for hop in zemax["feeds"])
+    optical = next(t for t in tools if t["label"] == "Optical simulation tool")
+    assert optical["administrators"] == ["C. Laurent"]
+    assert optical["qualification_status"] == "in_qualification"
+    assert any(hop["tool"] == "Numerical analysis tool" for hop in optical["feeds"])
 
 
 def test_adding_an_activity_without_a_tool_moves_tool_linkage(demo_store):

@@ -6,7 +6,7 @@ Three directions are supported:
     Emits the ontology as OWL: node types become ``owl:Class``, edge types become
     ``owl:ObjectProperty`` with domain/range, properties become
     ``owl:DatatypeProperty``. This is the artefact you hand to a semantic-web
-    toolchain (Protege, a triple store, a SHACL validator).
+    toolchain (an ontology editor, a triple store, a SHACL validator).
 
 ``document_to_triples`` / ``triples_to_document``
     Instance data. Every edge is written twice: once as a direct triple so

@@ -45,7 +45,7 @@ property_sets:
       type: string
       label: Reference / document id
       group: Identity
-      description: Programme document or database reference, e.g. a DOORS module or a drawing number.
+      description: Programme document or database reference, e.g. a requirements module or a drawing number.
 
   weighting:
     weight:
@@ -924,9 +924,9 @@ profiles:
   full:
     label: Full
     description: >-
-      Every element type and relation in the ontology, including processes,
+      Every element type and relation in the library, including processes,
       methods, tools and data exchange, system architecture, parameters and
-      assumptions. Types added to the ontology later appear automatically.
+      assumptions. Right when several teams share one plan.
 
 # Semantic roles: how the generic KPI engine finds this ontology's concepts.
 # Rename a type above and update it here; no code changes are needed.
